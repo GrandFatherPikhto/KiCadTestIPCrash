@@ -1,0 +1,109 @@
+# ─────────────────────────── PYTHON ───────────────────────────
+# Кэш компилятора Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Виртуальные окружения (Virtual Environments)
+.venv/
+venv/
+ENV/
+env/
+# Для pipenv и poetry
+.pypoetry/
+.pipenv/
+
+# Для метаконтекста Claude
+.claude
+
+# Дистрибутивы, сборка и пакеты
+*.egg-info/
+.eggs/
+dos2unix.exe
+build/
+dist/
+downloads/
+diagnostics/**
+eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+
+# Логи и отчеты об ошибках
+# *.log
+pip-log.txt
+pip-delete-this-directory.txt
+kicadspoke.txt
+
+# Настройки сред разработки (IDE)
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+
+# ──────────────────────────── KICAD ────────────────────────────
+# Игнорируем временные файлы KiCad, если запускаете скрипт прямо в папке проекта
+*.bak
+*.kicad_prl
+*-bak
+_autosave-*
+fp-info-cache
+
+# ────────────────────────────── C ──────────────────────────────
+# На будущее: если начнете писать CLI на Си в этой же папке
+*.o
+*.obj
+*.out
+*.exe
+*.app
+
+*.zip
+*.7z
+*.tar
+
+*.json
+# Атомарная запись gui_state.json: временный файл из os.replace (gui/settings.py)
+*.json.tmp
+*.log
+
+arch/
+test_sample/
+files/
+olddocs/
+old/
+logs/
+changes/
+# templates/
+
+get_files_list.py
+zip_project.*
+
+issues
+techdocs
+chatter
+
+test-boards/
+test_boards/
+boards/**
+profiles/**
+
+*.txt
+kicad-spoke.txt
+kicad_spoke.txt
+kicadstamp.txt
+
+zip_project.yaml
+
+# ─────────────────────────────── i18n ───────────────────────────────
+# Temporary extraction file regenerated (and deleted) by tools/update_i18n.py
+# on every run — never a source of truth, shouldn't be tracked.
+messages.pot
+gdb/**
+*.tar.xz
