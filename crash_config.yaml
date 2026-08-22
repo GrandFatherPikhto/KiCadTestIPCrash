@@ -2,7 +2,7 @@
 # Every field is overridden by the CLI flag of the same name (--project, --runs, ...) —
 # whatever is given on the command line always wins over the config.
 project: D:/Projects/KiCad/Tests/Power/Power.kicad_pro
-boards_dir: boards
+boards_dir: D:/Projects/KiCad/Tests/Power/
 runs: 5
 startup_wait: 30.0
 settle_delay: 0.0
