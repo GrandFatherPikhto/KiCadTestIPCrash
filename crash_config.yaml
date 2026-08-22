@@ -1,7 +1,7 @@
 # Config for tools/repeat_first_write_crash.py (issue #24966).
 # Every field is overridden by the CLI flag of the same name (--project, --runs, ...) —
 # whatever is given on the command line always wins over the config.
-project: D:/Projects/KiCad/3CH-AWG-TIA/3CH-AWG-TIA-v102/3CH-AWG-TIA-v102.kicad_pro
+project: D:/Projects/KiCad/Tests/Power/Power.kicad_pro
 boards_dir: boards
 runs: 5
 startup_wait: 30.0

@@ -335,6 +335,13 @@ def main():
             results.append("timeout")
             continue
 
+        pids = _list_kicad_pids()
+        if pids:
+            # Cross-reference against Hunt-Proc's hunter.log / procdump_kicad_<pid>.txt
+            # to tell a real #24966 exception apart from a bare ConnectionError timeout
+            # on a still-alive, unexceptioned process (see README problem #1).
+            print(f"  [pid] kicad.exe running as PID {pids}")
+
         if settle_delay > 0:
             time.sleep(settle_delay)
 
