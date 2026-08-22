@@ -80,7 +80,7 @@ from pathlib import Path
 import yaml
 
 # Legacy console codepages (Windows cp1251/cp866) can't encode every character
-# this script prints (Cyrillic text, typographic dashes) — UTF-8 can encode
+# this script prints (typographic dashes, non-ASCII text) — UTF-8 can encode
 # any codepoint, so this avoids both mojibake and outright UnicodeEncodeError
 # crashes regardless of the terminal (see kicadstamp_cli.py for the same fix).
 if hasattr(sys.stdout, "reconfigure"):
@@ -131,7 +131,7 @@ def _list_kicad_pids():
             pids = [p.pid for p in psutil.process_iter(["name"])
                     if p.info["name"] and "kicad" in p.info["name"].lower()]
     except Exception as e:
-        print(f"[предупреждение] не удалось получить список kicad-процессов: {e}")
+        print(f"[warning] failed to enumerate kicad processes: {e}")
     return sorted(pids)
 
 
@@ -152,7 +152,7 @@ def wait_until_dead(timeout_s: float = 25.0, poll_s: float = 0.5, context: str =
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        print(f"{label}ожидание завершения kicad.exe PID {pids}, осталось ~{remaining:.0f}с")
+        print(f"{label}waiting for kicad.exe PID {pids} to exit, ~{remaining:.0f}s left")
         time.sleep(min(poll_s, remaining))
     return not _list_kicad_pids()
 
@@ -244,7 +244,7 @@ def try_commit_once(busy_retries: int = 5, busy_backoff_s: float = 2.0) -> str:
             board = k.get_board()
             fps = list(board.get_footprints())
             if not fps:
-                print("  [предупреждение] на плате нет футпринтов — тест невозможен, считаю OK")
+                print("  [warning] the board has no footprints — test is impossible, counting as OK")
                 return "ok"
             fp = fps[0]
             commit = board.begin_commit()
@@ -254,40 +254,40 @@ def try_commit_once(busy_retries: int = 5, busy_backoff_s: float = 2.0) -> str:
         except ApiError as e:
             if e.code == ApiStatusCode.AS_BUSY and attempt < busy_retries:
                 wait = busy_backoff_s * (attempt + 1)
-                print(f"  [занято] KiCad ещё не готов принимать запись, "
-                      f"жду {wait:.1f}с [{attempt + 1}/{busy_retries}]")
+                print(f"  [busy] KiCad is not ready to accept writes yet, "
+                      f"waiting {wait:.1f}s [{attempt + 1}/{busy_retries}]")
                 time.sleep(wait)
                 continue
             if e.code == ApiStatusCode.AS_BUSY:
-                print(f"  -> так и не отпустило busy за {busy_retries} ретраев: {e}")
+                print(f"  -> busy never cleared within {busy_retries} retries: {e}")
                 return "busy"
-            print(f"  -> упало: {type(e).__name__}: {e}")
+            print(f"  -> crashed: {type(e).__name__}: {e}")
             return "crash"
         except Exception as e:
-            print(f"  -> упало: {type(e).__name__}: {e}")
+            print(f"  -> crashed: {type(e).__name__}: {e}")
             return "crash"
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Серия попыток first-write краша для оценки доли падений")
+    ap = argparse.ArgumentParser(description="Run a series of first-write crash attempts to measure the crash rate")
     ap.add_argument("--config", default=DEFAULT_CONFIG_PATH,
-                     help=f"Путь к YAML-конфигу (по умолчанию {DEFAULT_CONFIG_PATH})")
-    ap.add_argument("--project", default=None, help="Путь к .kicad_pro (переопределяет config)")
-    ap.add_argument("--runs", type=int, default=None, help="Сколько итераций (переопределяет config)")
-    ap.add_argument("--boards-dir", default=None, help="Для clean_kicad_crash_state.py (переопределяет config)")
+                     help=f"Path to the YAML config (default: {DEFAULT_CONFIG_PATH})")
+    ap.add_argument("--project", default=None, help="Path to the .kicad_pro file (overrides config)")
+    ap.add_argument("--runs", type=int, default=None, help="Number of iterations (overrides config)")
+    ap.add_argument("--boards-dir", default=None, help="For clean_kicad_crash_state.py (overrides config)")
     ap.add_argument("--startup-wait", type=float, default=None,
-                     help="Таймаут ожидания готовности IPC, с (переопределяет config)")
+                     help="Timeout for waiting for IPC readiness, in seconds (overrides config)")
     ap.add_argument("--settle-delay", type=float, default=None,
-                     help="Пауза после готовности IPC перед транзакцией, тест гипотезы H1 (переопределяет config)")
+                     help="Pause after IPC readiness before the transaction, H1 hypothesis test (overrides config)")
     ap.add_argument("--kicad-exe", default=None,
-                     help="Путь к исполняемому файлу KiCad (переопределяет config). "
-                          "На Windows обязателен — там нет запуска по app id. На Linux "
-                          "опционален: если задан — запускается напрямую (например, "
-                          "nightly-обёртка/AppImage, которых нет во Flatpak), в обход "
-                          "Flatpak/--flatpak-branch; не задан -> обычный flatpak run")
+                     help="Path to the KiCad executable (overrides config). "
+                          "Mandatory on Windows — there is no app-id launch there. On Linux "
+                          "optional: if set — launched directly (e.g. a "
+                          "nightly wrapper/AppImage not distributed via Flatpak), bypassing "
+                          "Flatpak/--flatpak-branch; unset -> plain flatpak run")
     ap.add_argument("--flatpak-branch", default=None,
-                     help="Flatpak-ветка org.kicad.KiCad, например beta (переопределяет config; "
-                          "только Linux, на Windows игнорируется). Не задано -> обычный "
+                     help="Flatpak branch of org.kicad.KiCad, e.g. beta (overrides config; "
+                          "Linux only, ignored on Windows). Unset -> plain "
                           "org.kicad.KiCad (stable)")
     args = ap.parse_args()
 
@@ -295,7 +295,7 @@ def main():
 
     project = args.project or config.get("project")
     if not project:
-        ap.error(f"--project не задан ни в CLI, ни в {args.config}")
+        ap.error(f"--project not given either in CLI or in {args.config}")
     runs = args.runs if args.runs is not None else config.get("runs", 10)
     boards_dir = args.boards_dir or config.get("boards_dir", "test_boards")
     startup_wait = args.startup_wait if args.startup_wait is not None else config.get("startup_wait", 30.0)
@@ -313,25 +313,25 @@ def main():
     # it won't die, there is no way to guarantee a clean session, so abort rather
     # than launch on top of a zombie.
     kill_kicad()
-    if not wait_until_dead(context="начало сессии"):
-        sys.exit("[зомби] kicad.exe всё ещё жив после kill и ожидания — не могу "
-                 "гарантировать чистую сессию. Завершите процесс вручную "
-                 "(Диспетчер задач / taskkill /PID <pid> /F) и запустите скрипт заново.")
+    if not wait_until_dead(context="session start"):
+        sys.exit("[zombie] kicad.exe is still alive after kill and wait — cannot "
+                 "guarantee a clean session. Terminate the process manually "
+                 "(Task Manager / taskkill /PID <pid> /F) and re-run the script.")
 
     results = []
     for i in range(1, runs + 1):
-        print(f"=== попытка {i}/{runs} ===")
+        print(f"=== attempt {i}/{runs} ===")
         kill_kicad()
-        if not wait_until_dead(context=f"попытка {i}"):
-            print("  -> [зомби] kicad.exe не завершился за отведённое время — "
-                  "пропускаю попытку, не запускаю новый экземпляр поверх старого")
+        if not wait_until_dead(context=f"attempt {i}"):
+            print("  -> [zombie] kicad.exe did not exit within the allotted time — "
+                  "skipping the attempt, not launching a new instance on top of the old one")
             results.append("zombie")
             continue
         clean_state(Path(boards_dir))
         launch_kicad(project, kicad_exe, flatpak_branch)
 
         if not wait_for_ipc(startup_wait):
-            print("  -> KiCad не поднялся за отведённое время, пропуск")
+            print("  -> KiCad did not come up within the allotted time, skipping")
             results.append("timeout")
             continue
 
@@ -355,13 +355,13 @@ def main():
     zombie = results.count("zombie")
     total = ok + crashes
     print()
-    print("===== ИТОГ =====")
-    print(f"Прогонов: {total} (не поднялся: {timeout}, не отпустило busy: {busy}, "
-          f"зомби: {zombie})")
+    print("===== SUMMARY =====")
+    print(f"Runs: {total} (did not come up: {timeout}, busy never cleared: {busy}, "
+          f"zombie: {zombie})")
     if total:
-        print(f"Падений: {crashes} ({crashes / total * 100:.0f}%)")
+        print(f"Crashes: {crashes} ({crashes / total * 100:.0f}%)")
     else:
-        print("Падений: н/д (ни один прогон не завершился ok/crash)")
+        print("Crashes: n/a (no run finished ok/crash)")
 
 
 if __name__ == "__main__":
