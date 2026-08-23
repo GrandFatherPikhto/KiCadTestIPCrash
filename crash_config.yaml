@@ -20,5 +20,5 @@ windows:
 #   flatpak_branch — the org.kicad.KiCad branch, if several are installed side by side (stable + beta).
 # Both unset/commented out -> plain org.kicad.KiCad (stable) via flatpak run.
 linux:
-  kicad_exe: "/usr/bin/kicad-nightly"
+  kicad_exe: "/home/yevstigneyevda/.local/bin/kicad-testing-10.0.6.rc2-x86_64.AppImage"
 #  flatpak_branch: beta
