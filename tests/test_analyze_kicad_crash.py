@@ -122,3 +122,88 @@ def test_analyze_one_writes_report_despite_unmount_failure(monkeypatch, tool, tm
 
     assert report.exists()
     assert "FAKE GDB OUTPUT" in report.read_text()
+
+
+# ------------------------------------------------- mount readiness probe
+
+
+def test_probe_mount_ready_true_when_file_readable(monkeypatch, tool):
+    class FakeFile:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, n):
+            return b"\x7fELF"
+
+    class FakePath:
+        def __init__(self, p):
+            self.p = p
+
+        def __truediv__(self, other):
+            return FakePath(f"{self.p}/{other}")
+
+        def open(self, mode="rb"):
+            return FakeFile()
+
+    monkeypatch.setattr(tool, "Path", FakePath)
+    assert tool._probe_mount_ready("/tmp/.mount_x") is True
+
+
+def test_probe_mount_ready_false_on_read_error(monkeypatch, tool):
+    class FakePath:
+        def __init__(self, p):
+            self.p = p
+
+        def __truediv__(self, other):
+            return FakePath(f"{self.p}/{other}")
+
+        def open(self, mode="rb"):
+            raise OSError("not ready")
+
+    monkeypatch.setattr(tool, "Path", FakePath)
+    assert tool._probe_mount_ready("/tmp/.mount_x") is False
+
+
+def test_wait_mount_ready_true_immediately(monkeypatch, tool):
+    monkeypatch.setattr(tool, "_probe_mount_ready", lambda p: True)
+    slept = []
+    monkeypatch.setattr(tool.time, "sleep", lambda s: slept.append(s))
+    monkeypatch.setattr(tool.time, "monotonic", lambda: 0.0)
+    assert tool._wait_mount_ready("/tmp/m", timeout_s=5.0) is True
+    assert slept == []
+
+
+def test_wait_mount_ready_polls_until_ready(monkeypatch, tool):
+    state = {"n": 0}
+
+    def probe(p):
+        state["n"] += 1
+        return state["n"] >= 3
+
+    monkeypatch.setattr(tool, "_probe_mount_ready", probe)
+    monkeypatch.setattr(tool.time, "sleep", lambda s: None)
+    t = {"now": 0.0}
+
+    def mono():
+        t["now"] += 0.2
+        return t["now"]
+
+    monkeypatch.setattr(tool.time, "monotonic", mono)
+    assert tool._wait_mount_ready("/tmp/m", timeout_s=5.0) is True
+    assert state["n"] == 3
+
+
+def test_wait_mount_ready_times_out(monkeypatch, tool):
+    monkeypatch.setattr(tool, "_probe_mount_ready", lambda p: False)
+    monkeypatch.setattr(tool.time, "sleep", lambda s: None)
+    t = {"now": 0.0}
+
+    def mono():
+        t["now"] += 0.5
+        return t["now"]
+
+    monkeypatch.setattr(tool.time, "monotonic", mono)
+    assert tool._wait_mount_ready("/tmp/m", timeout_s=1.0) is False

@@ -92,11 +92,45 @@ def find_old_mount_prefix(core: Path) -> str | None:
     return m.group(0).decode() if m else None
 
 
-def mount_appimage(appimage: Path) -> tuple[str, subprocess.Popen]:
+# Inside the sharun AppImage mount, the real kicad binary lives here. Used as
+# a readiness probe: the --appimage-mount launcher prints the mount path
+# before the FUSE server (dwarfs) is guaranteed to actually serve reads —
+# confirmed 2026-08-23, when the first core of a session got gdb's
+# "add symbol table from file ..." line with no error yet no resolved symbols
+# because the file was not readable yet.
+MOUNT_READY_PROBE = "shared/bin/kicad"
+
+
+def _probe_mount_ready(mount_path: str, probe_rel: str = MOUNT_READY_PROBE) -> bool:
+    """True once <mount_path>/<probe_rel> is actually readable — i.e. the
+    FUSE server is serving files, not merely that the mount path printed."""
+    try:
+        with (Path(mount_path) / probe_rel).open("rb") as f:
+            f.read(4)  # ELF magic — cheap sanity read
+        return True
+    except OSError:
+        return False
+
+
+def _wait_mount_ready(mount_path: str, timeout_s: float = 10.0) -> bool:
+    """Poll _probe_mount_ready until the mount serves files or timeout.
+    Returns True if it became readable, False otherwise."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if _probe_mount_ready(mount_path):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def mount_appimage(appimage: Path, timeout_s: float = 10.0) -> tuple[str, subprocess.Popen]:
     """Mounts a *fresh* copy of the AppImage (read-only, FUSE) purely so
     gdb has a live path to read the crashed binary's code from — this
     process's mount path will differ from the one recorded in the core;
     that's fine, substitute-path bridges the two.
+
+    Waits until the mount actually serves files (the launcher prints the
+    path a moment before the FUSE server is ready) before returning.
 
     Caller must call unmount_appimage(mount_path) when done — terminating
     the returned process is NOT enough by itself. Confirmed 2026-08-23: this
@@ -111,6 +145,9 @@ def mount_appimage(appimage: Path) -> tuple[str, subprocess.Popen]:
     if not mount_path:
         proc.terminate()
         sys.exit(f"[error] {appimage} --appimage-mount produced no mount path")
+    if not _wait_mount_ready(mount_path, timeout_s):
+        print(f"  [warning] mount {mount_path} did not become readable within "
+              f"{timeout_s:.0f}s — symbols may fail to resolve")
     return mount_path, proc
 
 
