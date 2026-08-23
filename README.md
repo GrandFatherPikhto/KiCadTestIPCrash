@@ -184,6 +184,23 @@ requirement the way Hunt-Proc is on Windows.
   KiCad — launching from a desktop icon inherits the systemd session's
   limits (commonly `ulimit -c 0`), silently forbidding any core at all.
 
+### 9. Linux AppImage: the runtime wrapper is not a kicad process
+
+With the AppImage build (`linux.kicad_exe`), one launch spawns **two**
+processes with "kicad" in the name: the real `kicad` binary and the AppImage
+runtime wrapper (`kicad-testing-<version>.AppImage`; kernel comm truncated to
+`kicad-testing-1`) that owns the FUSE mount plus a `dwarfs` server.
+`kill_kicad()` = `pkill -x kicad` signals only the `kicad` binary — never the
+wrapper. The wrapper self-exits after its kicad child dies (forking a detached
+cleanup that unmounts the FUSE), which under disk load from multi-GB core dumps
+can exceed the 25s `wait_until_dead()` timeout and look exactly like a hung
+kicad ("zombie"). Root-caused 2026-08-23: PID 47276 was the wrapper, not kicad.
+Fixed by matching the exact image name `kicad` in `_list_kicad_pids()`,
+mirroring `pkill -x kicad`, so the wrapper is no longer waited on. (Side
+effect: a differently-named build such as `kicad-nightly` is also no longer
+tracked — `pkill -x kicad` can't kill it either, so it needs an explicit
+`--kicad-exe` plus a matching kill.)
+
 ---
 
 ## How to catch and analyze a dump

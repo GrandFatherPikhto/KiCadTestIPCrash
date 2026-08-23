@@ -136,23 +136,27 @@ def kill_kicad():
         subprocess.run(["pkill", "-x", "kicad"], capture_output=True)
 
 
-# Our own Linux crash-analysis tooling has "kicad" in its filename, and a
-# process's comm (what psutil's name() reads) is truncated to 15 chars —
-# "python analyze_kicad_crash.py" becomes "analyze_kicad_c", which still
-# contains "kicad". Confirmed live 2026-08-23: with analyze_kicad_crash.py
-# running, _list_kicad_pids() mistook it for a hung kicad.exe and
-# wait_until_dead() waited on it forever at session start. Excluded here by
-# cmdline rather than tightening the name match, so any future same-shaped
-# tool (also named *kicad*.py) doesn't hit the same false positive.
-OWN_TOOL_SCRIPTS = ("analyze_kicad_crash.py", "install_kicad_debug_symbols.py")
+# _list_kicad_pids() must mirror kill_kicad() exactly. kill_kicad() is
+# `pkill -x kicad` (Linux) / `taskkill /IM kicad.exe` (Windows) — both match
+# ONLY the exact image name. A substring match here made wait_until_dead()
+# wait on processes the kill can never reach, producing false "zombie"s:
+#   * our own tools (analyze_kicad_crash.py, install_kicad_debug_symbols.py)
+#     have "kicad" in the filename (live 2026-08-23, session-start hang);
+#   * the kicad AppImage runtime wrapper reports the full AppImage filename
+#     via psutil name() and is NOT signaled by `pkill -x kicad` (its kernel
+#     comm is "kicad-testing-1", not "kicad") — it only self-exits after its
+#     kicad child dies, so a slow wrapper teardown looked like a hung kicad
+#     (live 2026-08-23, attempt 4: PID 47276 was the wrapper, not kicad).
+# Exact image name == "kicad" therefore matches exactly what kill_kicad()
+# can reach, on both OSes.
 
 
 def _list_kicad_pids():
-    """PID of every live kicad process: tasklist on Windows, psutil
-    elsewhere. Same approach as diagnose_first_write_crash.py's
-    list_kicad_pids() — that module is off-limits to edit, so this private
-    copy lives here instead of being imported. A failed enumeration returns
-    [] (treated as "no processes"), mirroring the diagnostics code."""
+    """PID of every live kicad process, matched by the same exact image name
+    kill_kicad() kills ("kicad" on Linux, "kicad.exe" on Windows) — so
+    wait_until_dead() never waits on a wrapper/tool the kill can't reach.
+    tasklist on Windows, psutil elsewhere. A failed enumeration returns []
+    (treated as "no processes")."""
     pids = []
     try:
         if os.name == "nt":
@@ -166,14 +170,10 @@ def _list_kicad_pids():
                     pids.append(int(parts[1]))
         else:
             import psutil  # optional
-            for p in psutil.process_iter(["name", "cmdline"]):
+            for p in psutil.process_iter(["name"]):
                 name = p.info["name"] or ""
-                if "kicad" not in name.lower():
-                    continue
-                cmdline = " ".join(p.info["cmdline"] or [])
-                if any(script in cmdline for script in OWN_TOOL_SCRIPTS):
-                    continue
-                pids.append(p.pid)
+                if name.lower() == "kicad":
+                    pids.append(p.pid)
     except Exception as e:
         print(f"[warning] failed to enumerate kicad processes: {e}")
     return sorted(pids)

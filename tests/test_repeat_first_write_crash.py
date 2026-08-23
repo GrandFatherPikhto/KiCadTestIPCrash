@@ -66,7 +66,7 @@ def test_list_kicad_pids_windows_ignores_non_kicad_lines(monkeypatch, tool):
     assert tool._list_kicad_pids() == [1234]
 
 
-def test_list_kicad_pids_psutil_filters_by_name(monkeypatch, tool):
+def test_list_kicad_pids_psutil_matches_exact_image_name_only(monkeypatch, tool):
     class _Proc:
         def __init__(self, pid, name, cmdline=None):
             self.pid = pid
@@ -75,23 +75,28 @@ def test_list_kicad_pids_psutil_filters_by_name(monkeypatch, tool):
     class _FakePsutil:
         def process_iter(self, attrs):
             return [
-                _Proc(101, "kicad", ["kicad", "/some/project.kicad_pro"]),
-                _Proc(202, "KICAD_NIGHTLY", ["kicad-nightly"]),
-                _Proc(303, "notepad.exe", ["notepad.exe"]),
-                _Proc(404, None, None),
-                # A truncated comm of our own tooling ("analyze_kicad_crash.py"
-                # -> "analyze_kicad_c" at 15 chars) still contains "kicad" —
-                # must be excluded by cmdline, not counted as a live kicad
-                # process (live evidence 2026-08-23: this made
-                # wait_until_dead() hang forever on analyze_kicad_crash.py's
-                # own PID at session start).
-                _Proc(505, "analyze_kicad_c", [".venv/bin/python", "./analyze_kicad_crash.py"]),
+                _Proc(101, "kicad", ["/tmp/.mount_x/bin/kicad", "/p.kicad_pro"]),
+                # AppImage runtime wrapper: psutil name() is the full AppImage
+                # filename; `pkill -x kicad` does NOT signal it (its kernel
+                # comm is "kicad-testing-1", not "kicad"). Must NOT count as
+                # a live kicad — this is the 2026-08-23 false "zombie".
+                _Proc(202, "kicad-testing-10.0.6.rc2-x86_64.AppImage",
+                      [".../kicad-testing-10.0.6.rc2-x86_64.AppImage", "/p.kicad_pro"]),
+                # A differently-named build: not killable by pkill -x kicad
+                # either, so it must not be waited on as a kicad process.
+                _Proc(303, "KICAD_NIGHTLY", ["kicad-nightly"]),
+                _Proc(404, "notepad.exe", ["notepad.exe"]),
+                _Proc(505, None, None),
+                # Our own tooling: "kicad" in the filename but not the image
+                # name — must not count (previously hung wait_until_dead()).
+                _Proc(606, "analyze_kicad_crash.py",
+                      [".venv/bin/python", "./analyze_kicad_crash.py"]),
             ]
 
     monkeypatch.setattr(os, "name", "posix")
     monkeypatch.setitem(sys.modules, "psutil", _FakePsutil())
 
-    assert tool._list_kicad_pids() == [101, 202]
+    assert tool._list_kicad_pids() == [101]
 
 
 def test_list_kicad_pids_returns_empty_on_enumeration_error(monkeypatch, tool):

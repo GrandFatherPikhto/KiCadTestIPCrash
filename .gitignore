@@ -23,7 +23,7 @@ dos2unix.exe
 build/
 dist/
 downloads/
-diagnostics/**
+# diagnostics/**
 eggs/
 lib/
 lib64/
