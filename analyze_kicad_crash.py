@@ -41,6 +41,8 @@ repeat_first_write_crash.py reads):
                           install_kicad_debug_symbols.py). Required to get
                           symbol names instead of bare addresses.
   linux.debug_root    -- default ~/.local/share/kicad-debug
+  linux.report_dir    -- where text reports land (default: <coredump_dir>/reports).
+                          --report-dir on the CLI overrides this.
 
 Usage:
   python analyze_kicad_crash.py                        # watch mode
@@ -220,8 +222,14 @@ def main():
     args = ap.parse_args()
 
     config = load_config(args.config)
-    coredump_dir = Path(config.get("linux", {}).get("coredump_dir", str(DEFAULT_COREDUMP_DIR))).expanduser()
-    report_dir = Path(args.report_dir).expanduser() if args.report_dir else coredump_dir / "reports"
+    linux_cfg = config.get("linux", {})
+    coredump_dir = Path(linux_cfg.get("coredump_dir", str(DEFAULT_COREDUMP_DIR))).expanduser()
+    if args.report_dir:
+        report_dir = Path(args.report_dir).expanduser()
+    elif linux_cfg.get("report_dir"):
+        report_dir = Path(linux_cfg["report_dir"]).expanduser()
+    else:
+        report_dir = coredump_dir / "reports"
 
     if args.core:
         analyze_one(Path(args.core).expanduser(), config, report_dir)

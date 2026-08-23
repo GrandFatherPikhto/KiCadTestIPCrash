@@ -68,17 +68,24 @@ def test_list_kicad_pids_windows_ignores_non_kicad_lines(monkeypatch, tool):
 
 def test_list_kicad_pids_psutil_filters_by_name(monkeypatch, tool):
     class _Proc:
-        def __init__(self, pid, name):
+        def __init__(self, pid, name, cmdline=None):
             self.pid = pid
-            self.info = {"name": name}
+            self.info = {"name": name, "cmdline": cmdline}
 
     class _FakePsutil:
         def process_iter(self, attrs):
             return [
-                _Proc(101, "kicad"),
-                _Proc(202, "KICAD_NIGHTLY"),
-                _Proc(303, "notepad.exe"),
-                _Proc(404, None),
+                _Proc(101, "kicad", ["kicad", "/some/project.kicad_pro"]),
+                _Proc(202, "KICAD_NIGHTLY", ["kicad-nightly"]),
+                _Proc(303, "notepad.exe", ["notepad.exe"]),
+                _Proc(404, None, None),
+                # A truncated comm of our own tooling ("analyze_kicad_crash.py"
+                # -> "analyze_kicad_c" at 15 chars) still contains "kicad" —
+                # must be excluded by cmdline, not counted as a live kicad
+                # process (live evidence 2026-08-23: this made
+                # wait_until_dead() hang forever on analyze_kicad_crash.py's
+                # own PID at session start).
+                _Proc(505, "analyze_kicad_c", [".venv/bin/python", "./analyze_kicad_crash.py"]),
             ]
 
     monkeypatch.setattr(os, "name", "posix")

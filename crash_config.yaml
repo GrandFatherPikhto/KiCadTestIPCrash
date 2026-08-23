@@ -38,3 +38,4 @@ linux:
   debug_symbols: "10.0.6.rc2-x86_64"
 #  debug_root: "/home/yevstigneyevda/.local/share/kicad-debug"
 #  coredump_dir: "/home/yevstigneyevda/coredumps"
+#  report_dir: "/home/yevstigneyevda/coredumps/reports"  # default: <coredump_dir>/reports

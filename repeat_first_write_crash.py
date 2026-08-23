@@ -136,6 +136,17 @@ def kill_kicad():
         subprocess.run(["pkill", "-x", "kicad"], capture_output=True)
 
 
+# Our own Linux crash-analysis tooling has "kicad" in its filename, and a
+# process's comm (what psutil's name() reads) is truncated to 15 chars —
+# "python analyze_kicad_crash.py" becomes "analyze_kicad_c", which still
+# contains "kicad". Confirmed live 2026-08-23: with analyze_kicad_crash.py
+# running, _list_kicad_pids() mistook it for a hung kicad.exe and
+# wait_until_dead() waited on it forever at session start. Excluded here by
+# cmdline rather than tightening the name match, so any future same-shaped
+# tool (also named *kicad*.py) doesn't hit the same false positive.
+OWN_TOOL_SCRIPTS = ("analyze_kicad_crash.py", "install_kicad_debug_symbols.py")
+
+
 def _list_kicad_pids():
     """PID of every live kicad process: tasklist on Windows, psutil
     elsewhere. Same approach as diagnose_first_write_crash.py's
@@ -155,8 +166,14 @@ def _list_kicad_pids():
                     pids.append(int(parts[1]))
         else:
             import psutil  # optional
-            pids = [p.pid for p in psutil.process_iter(["name"])
-                    if p.info["name"] and "kicad" in p.info["name"].lower()]
+            for p in psutil.process_iter(["name", "cmdline"]):
+                name = p.info["name"] or ""
+                if "kicad" not in name.lower():
+                    continue
+                cmdline = " ".join(p.info["cmdline"] or [])
+                if any(script in cmdline for script in OWN_TOOL_SCRIPTS):
+                    continue
+                pids.append(p.pid)
     except Exception as e:
         print(f"[warning] failed to enumerate kicad processes: {e}")
     return sorted(pids)
