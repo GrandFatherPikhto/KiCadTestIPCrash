@@ -207,3 +207,19 @@ def test_wait_mount_ready_times_out(monkeypatch, tool):
 
     monkeypatch.setattr(tool.time, "monotonic", mono)
     assert tool._wait_mount_ready("/tmp/m", timeout_s=1.0) is False
+
+
+# ------------------------------------------------------------- file logging
+
+
+def test_log_writes_to_file_with_timestamp(monkeypatch, tool, tmp_path):
+    logfile = tmp_path / "watcher.log"
+    tool.configure_file_logging(logfile)
+    monkeypatch.setattr(tool.time, "strftime", lambda fmt: "2026-08-23 14:00:00")
+    tool.log("hello")
+    assert "2026-08-23 14:00:00 hello" in logfile.read_text()
+
+
+def test_log_is_noop_without_configured_file(monkeypatch, tool):
+    monkeypatch.setattr(tool.time, "strftime", lambda fmt: "2026-08-23 14:00:00")
+    tool.log("hello")  # must not raise and must not write anywhere

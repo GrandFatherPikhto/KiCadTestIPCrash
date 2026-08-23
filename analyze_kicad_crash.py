@@ -47,6 +47,8 @@ repeat_first_write_crash.py reads):
   linux.debug_root    -- default ~/.local/share/kicad-debug
   linux.report_dir    -- where text reports land (default: <coredump_dir>/reports).
                           --report-dir on the CLI overrides this.
+  linux.log_file      -- mirror progress output here (default: none — terminal
+                          only). --log-file on the CLI overrides this.
 
 Usage:
   python analyze_kicad_crash.py                        # watch mode
@@ -71,6 +73,33 @@ DEFAULT_DEBUG_ROOT = Path.home() / ".local" / "share" / "kicad-debug"
 # file — scanning the first 200MB is enough even for a multi-GB core and
 # avoids a slow full-file `strings` pass.
 MOUNT_PREFIX_SCAN_BYTES = 200_000_000
+
+_LOG_FILE: Path | None = None
+
+
+def configure_file_logging(log_file: Path | None):
+    """Mirror every progress message into a log file (in addition to the
+    terminal). Never raises — a logging problem must not crash the watcher."""
+    global _LOG_FILE
+    _LOG_FILE = log_file
+    if _LOG_FILE is not None:
+        try:
+            _LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            print(f"  [warning] cannot create log directory for {_LOG_FILE}: {e}")
+            _LOG_FILE = None
+
+
+def log(msg: str = ""):
+    """Print to the terminal and append to the configured log file with a
+    timestamp."""
+    print(msg, flush=True)
+    if _LOG_FILE is not None:
+        try:
+            with _LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+        except OSError:
+            pass  # a logging failure must never break the watcher
 
 
 def load_config(path: str) -> dict:
@@ -144,10 +173,11 @@ def mount_appimage(appimage: Path, timeout_s: float = 10.0) -> tuple[str, subpro
     mount_path = proc.stdout.readline().strip()
     if not mount_path:
         proc.terminate()
-        sys.exit(f"[error] {appimage} --appimage-mount produced no mount path")
+        log(f"[error] {appimage} --appimage-mount produced no mount path")
+        sys.exit(1)
     if not _wait_mount_ready(mount_path, timeout_s):
-        print(f"  [warning] mount {mount_path} did not become readable within "
-              f"{timeout_s:.0f}s — symbols may fail to resolve")
+        log(f"  [warning] mount {mount_path} did not become readable within "
+            f"{timeout_s:.0f}s — symbols may fail to resolve")
     return mount_path, proc
 
 
@@ -167,8 +197,8 @@ def _safe_unmount(mount_path: str, mount_proc: subprocess.Popen):
     try:
         unmount_appimage(mount_path, mount_proc)
     except Exception as e:
-        print(f"  [warning] could not unmount {mount_path}: {e} — "
-              f"if the mount survives, clean it up manually: fusermount -u {mount_path}")
+        log(f"  [warning] could not unmount {mount_path}: {e} — "
+            f"if the mount survives, clean it up manually: fusermount -u {mount_path}")
 
 
 def _gdb_base_cmd(debug_dir: Path | None, substitute: tuple[str, str] | None) -> list[str]:
@@ -319,17 +349,17 @@ def extract_verdict(gdb_output: str) -> str:
 
 
 def analyze_one(core: Path, config: dict, report_dir: Path):
-    print(f"=== analyzing {core.name} ===")
+    log(f"=== analyzing {core.name} ===")
     linux_cfg = config.get("linux", {})
 
     debug_root = Path(linux_cfg.get("debug_root", str(DEFAULT_DEBUG_ROOT))).expanduser()
     version = linux_cfg.get("debug_symbols")
     debug_dir = (debug_root / version) if version else None
     if not debug_dir:
-        print("  [warning] linux.debug_symbols not set in config — backtrace will have "
-              "bare addresses, not function names. See techdocs/me/gdb_linux_crash_howto.md")
+        log("  [warning] linux.debug_symbols not set in config — backtrace will have "
+            "bare addresses, not function names. See techdocs/me/gdb_linux_crash_howto.md")
     elif not debug_dir.exists():
-        print(f"  [warning] {debug_dir} does not exist — run install_kicad_debug_symbols.py first")
+        log(f"  [warning] {debug_dir} does not exist — run install_kicad_debug_symbols.py first")
         debug_dir = None
 
     kicad_exe = linux_cfg.get("kicad_exe")
@@ -341,10 +371,10 @@ def analyze_one(core: Path, config: dict, report_dir: Path):
         if old_prefix:
             mount_path, mount_proc = mount_appimage(Path(kicad_exe).expanduser())
             substitute = (old_prefix, mount_path)
-            print(f"  [mount] {old_prefix} -> {mount_path}")
+            log(f"  [mount] {old_prefix} -> {mount_path}")
         else:
-            print("  [warning] could not find the AppImage's old mount path inside the "
-                  "core — code/frames from it may show as ?? in the backtrace")
+            log("  [warning] could not find the AppImage's old mount path inside the "
+                "core — code/frames from it may show as ?? in the backtrace")
 
     try:
         gdb_output, symbol_files = analyze_core(core, debug_dir, substitute)
@@ -354,10 +384,10 @@ def analyze_one(core: Path, config: dict, report_dir: Path):
         raise
 
     verdict = extract_verdict(gdb_output)
-    print(f"  -> {verdict}")
+    log(f"  -> {verdict}")
     if symbol_files:
         names = ", ".join(Path(p).name for p in symbol_files)
-        print(f"  [symbols] add-symbol-file for {len(symbol_files)} module(s): {names}")
+        log(f"  [symbols] add-symbol-file for {len(symbol_files)} module(s): {names}")
 
     report_dir.mkdir(parents=True, exist_ok=True)
     report_path = report_dir / f"{core.stem}.txt"
@@ -372,7 +402,7 @@ def analyze_one(core: Path, config: dict, report_dir: Path):
         f"\nFULL BACKTRACE:\n{gdb_output}\n",
         encoding="utf-8",
     )
-    print(f"  [report] {report_path}")
+    log(f"  [report] {report_path}")
 
     # Unmount last, best-effort: an already-written report must survive a
     # stuck unmount, and a stuck unmount must not crash the watcher.
@@ -383,13 +413,13 @@ def analyze_one(core: Path, config: dict, report_dir: Path):
 
 
 def watch(coredump_dir: Path, config: dict, report_dir: Path, poll_s: float = 3.0):
-    print(f"Watching {coredump_dir} for new *.core files (Ctrl+C to stop)...")
+    log(f"Watching {coredump_dir} for new *.core files (Ctrl+C to stop)...")
     # This tool's filename contains "kicad", so both `ps ax | grep kicad` and
     # any naive substring-based PID scan can mistake it for a KiCad process —
     # exactly what happened 2026-08-23, when the operator manually killed the
     # watcher with `kill -9` (see techdocs/deepseek). Print our own PID so it
     # can be told apart and is not killed as a "stray kicad".
-    print(f"  [pid] watcher PID is {os.getpid()} — a Python tool, not KiCad; do not kill it")
+    log(f"  [pid] watcher PID is {os.getpid()} — a Python tool, not KiCad; do not kill it")
     seen = {p for p in coredump_dir.glob("*.core")} if coredump_dir.exists() else set()
     pending_sizes: dict[Path, int] = {}
     while True:
@@ -409,8 +439,8 @@ def watch(coredump_dir: Path, config: dict, report_dir: Path, poll_s: float = 3.
                 try:
                     analyze_one(core, config, report_dir)
                 except Exception as e:
-                    print(f"  [warning] analysis of {core.name} failed: {e} — "
-                          f"continuing to watch for further cores")
+                    log(f"  [warning] analysis of {core.name} failed: {e} — "
+                        f"continuing to watch for further cores")
             else:
                 pending_sizes[core] = size
 
@@ -422,6 +452,9 @@ def main():
     ap.add_argument("--core", default=None, help="Analyze one existing core file and exit")
     ap.add_argument("--report-dir", default=None,
                      help="Where to write text reports (default: alongside the coredump dir)")
+    ap.add_argument("--log-file", default=None,
+                     help="Mirror progress output into this file (default: none; "
+                          "the linux.log_file config key sets the same thing)")
     args = ap.parse_args()
 
     config = load_config(args.config)
@@ -433,6 +466,14 @@ def main():
         report_dir = Path(linux_cfg["report_dir"]).expanduser()
     else:
         report_dir = coredump_dir / "reports"
+
+    if args.log_file:
+        log_file = Path(args.log_file).expanduser()
+    elif linux_cfg.get("log_file"):
+        log_file = Path(linux_cfg["log_file"]).expanduser()
+    else:
+        log_file = None
+    configure_file_logging(log_file)
 
     if args.core:
         analyze_one(Path(args.core).expanduser(), config, report_dir)
