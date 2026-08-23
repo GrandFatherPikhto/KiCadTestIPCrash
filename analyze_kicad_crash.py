@@ -50,6 +50,7 @@ Usage:
   python analyze_kicad_crash.py --config other_crash_config.yaml
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -191,6 +192,12 @@ def analyze_one(core: Path, config: dict, report_dir: Path):
 
 def watch(coredump_dir: Path, config: dict, report_dir: Path, poll_s: float = 3.0):
     print(f"Watching {coredump_dir} for new *.core files (Ctrl+C to stop)...")
+    # This tool's filename contains "kicad", so both `ps ax | grep kicad` and
+    # any naive substring-based PID scan can mistake it for a KiCad process —
+    # exactly what happened 2026-08-23, when the operator manually killed the
+    # watcher with `kill -9` (see techdocs/deepseek). Print our own PID so it
+    # can be told apart and is not killed as a "stray kicad".
+    print(f"  [pid] watcher PID is {os.getpid()} — a Python tool, not KiCad; do not kill it")
     seen = {p for p in coredump_dir.glob("*.core")} if coredump_dir.exists() else set()
     pending_sizes: dict[Path, int] = {}
     while True:
