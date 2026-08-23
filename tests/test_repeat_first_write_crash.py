@@ -68,9 +68,9 @@ def test_list_kicad_pids_windows_ignores_non_kicad_lines(monkeypatch, tool):
 
 def test_list_kicad_pids_psutil_matches_exact_image_name_only(monkeypatch, tool):
     class _Proc:
-        def __init__(self, pid, name, cmdline=None):
+        def __init__(self, pid, name, cmdline=None, status="sleeping"):
             self.pid = pid
-            self.info = {"name": name, "cmdline": cmdline}
+            self.info = {"name": name, "cmdline": cmdline, "status": status}
 
     class _FakePsutil:
         def process_iter(self, attrs):
@@ -91,6 +91,10 @@ def test_list_kicad_pids_psutil_matches_exact_image_name_only(monkeypatch, tool)
                 # name — must not count (previously hung wait_until_dead()).
                 _Proc(606, "analyze_kicad_crash.py",
                       [".venv/bin/python", "./analyze_kicad_crash.py"]),
+                # A defunct kicad (dead, unreaped by the AppImage wrapper)
+                # must not be waited on — live evidence 2026-08-23.
+                _Proc(707, "kicad", ["/tmp/.mount_x/bin/kicad", "/p.kicad_pro"],
+                      status="zombie"),
             ]
 
     monkeypatch.setattr(os, "name", "posix")

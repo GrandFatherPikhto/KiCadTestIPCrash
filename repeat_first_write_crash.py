@@ -215,8 +215,11 @@ def _list_kicad_pids():
     """PID of every live kicad process, matched by the same exact image name
     kill_kicad() kills ("kicad" on Linux, "kicad.exe" on Windows) — so
     wait_until_dead() never waits on a wrapper/tool the kill can't reach.
-    tasklist on Windows, psutil elsewhere. A failed enumeration returns []
-    (treated as "no processes")."""
+    Defunct (state Z) processes are skipped: they are already dead and only
+    linger in the process table until their parent reaps them (the AppImage
+    wrapper does this slowly while unmounting FUSE under disk load — live
+    2026-08-23), so waiting on them is pointless. tasklist on Windows, psutil
+    elsewhere. A failed enumeration returns [] (treated as "no processes")."""
     pids = []
     try:
         if os.name == "nt":
@@ -230,10 +233,16 @@ def _list_kicad_pids():
                     pids.append(int(parts[1]))
         else:
             import psutil  # optional
-            for p in psutil.process_iter(["name"]):
+            for p in psutil.process_iter(["name", "status"]):
                 name = p.info["name"] or ""
-                if name.lower() == "kicad":
-                    pids.append(p.pid)
+                if name.lower() != "kicad":
+                    continue
+                # A defunct process is already dead — psutil still lists it
+                # until the parent reaps it, and wait_until_dead() must not
+                # wait on a corpse.
+                if (p.info["status"] or "").lower() == "zombie":
+                    continue
+                pids.append(p.pid)
     except Exception as e:
         log(f"[warning] failed to enumerate kicad processes: {e}")
     return sorted(pids)

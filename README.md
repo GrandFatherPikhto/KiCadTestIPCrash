@@ -218,6 +218,19 @@ written with an explicit `0x` prefix (`0x37`, not `00000037` — the latter is
 read as octal `0o37` = `0x1f`). Cores written before the fix cannot be
 retroactively symbolized.
 
+### 11. A crashed AppImage kicad lingers as a Unix zombie until reaped
+
+After the kernel finishes writing a ~4.2 GB core (~2s on NVMe), the crashed
+kicad becomes a classic Unix zombie (state Z): dead, but still in the process
+table until its parent — the AppImage runtime wrapper — calls `wait()`. That
+wrapper is itself busy unmounting the FUSE mount, which can stall under the
+same disk load, so the reap is delayed; `psutil` still lists zombies, and
+`_list_kicad_pids()` therefore kept "seeing" the dead kicad for ~20s, which
+was misreported as a zombie. Fixed by skipping defunct (status `"zombie"`)
+processes in `_list_kicad_pids()` — a corpse is not a live kicad and must not
+be waited on. (The Windows equivalent is problem #3, but there the PID is held
+by ProcDump writing a dump, not by an unreaped zombie.)
+
 ---
 
 ## How to catch and analyze a dump
