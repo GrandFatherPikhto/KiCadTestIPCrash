@@ -91,3 +91,34 @@ def test_extract_verdict_prefers_symbolized_frame0(tool):
     assert "Program terminated with signal SIGSEGV, Segmentation fault." in verdict
     assert "API_HANDLER_EDITOR::checkForBusy" in verdict
     assert "?? ()" not in verdict
+
+
+def test_safe_unmount_swallows_timeout(monkeypatch, tool):
+    def boom(mount_path, proc):
+        raise tool.subprocess.TimeoutExpired(cmd=["x"], timeout=10)
+
+    monkeypatch.setattr(tool, "unmount_appimage", boom)
+    # Must not raise.
+    tool._safe_unmount("/tmp/.mount_x", None)
+
+
+def test_analyze_one_writes_report_despite_unmount_failure(monkeypatch, tool, tmp_path):
+    class FakeProc:
+        pass
+
+    monkeypatch.setattr(tool, "find_old_mount_prefix", lambda core: "/tmp/.mount_OLD")
+    monkeypatch.setattr(tool, "mount_appimage", lambda appimage: ("/tmp/.mount_NEW", FakeProc()))
+    monkeypatch.setattr(tool, "analyze_core",
+                        lambda core, debug_dir, substitute: ("FAKE GDB OUTPUT", {"mod.so": 0x1000}))
+
+    def boom(mount_path, proc):
+        raise tool.subprocess.TimeoutExpired(cmd=["x"], timeout=10)
+
+    monkeypatch.setattr(tool, "unmount_appimage", boom)
+
+    config = {"linux": {"kicad_exe": "/x/kicad.AppImage", "debug_symbols": "v"}}
+    core = tmp_path / "kicad.123.456.core"
+    report = tool.analyze_one(core, config, tmp_path)
+
+    assert report.exists()
+    assert "FAKE GDB OUTPUT" in report.read_text()

@@ -115,9 +115,23 @@ def mount_appimage(appimage: Path) -> tuple[str, subprocess.Popen]:
 
 
 def unmount_appimage(mount_path: str, proc: subprocess.Popen):
-    subprocess.run(["fusermount", "-u", mount_path], capture_output=True)
+    subprocess.run(["fusermount", "-u", mount_path], capture_output=True, timeout=30)
     proc.terminate()
-    proc.wait(timeout=10)
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def _safe_unmount(mount_path: str, mount_proc: subprocess.Popen):
+    """Best-effort unmount: a stuck unmount must not discard an already
+    written report nor crash the watcher — log it and carry on, leaving any
+    stale mount for manual cleanup (`fusermount -u <path>`)."""
+    try:
+        unmount_appimage(mount_path, mount_proc)
+    except Exception as e:
+        print(f"  [warning] could not unmount {mount_path}: {e} — "
+              f"if the mount survives, clean it up manually: fusermount -u {mount_path}")
 
 
 def _gdb_base_cmd(debug_dir: Path | None, substitute: tuple[str, str] | None) -> list[str]:
@@ -297,9 +311,10 @@ def analyze_one(core: Path, config: dict, report_dir: Path):
 
     try:
         gdb_output, symbol_files = analyze_core(core, debug_dir, substitute)
-    finally:
+    except Exception:
         if mount_proc:
-            unmount_appimage(mount_path, mount_proc)
+            _safe_unmount(mount_path, mount_proc)
+        raise
 
     verdict = extract_verdict(gdb_output)
     print(f"  -> {verdict}")
@@ -321,6 +336,12 @@ def analyze_one(core: Path, config: dict, report_dir: Path):
         encoding="utf-8",
     )
     print(f"  [report] {report_path}")
+
+    # Unmount last, best-effort: an already-written report must survive a
+    # stuck unmount, and a stuck unmount must not crash the watcher.
+    if mount_proc:
+        _safe_unmount(mount_path, mount_proc)
+
     return report_path
 
 
@@ -348,7 +369,11 @@ def watch(coredump_dir: Path, config: dict, report_dir: Path, poll_s: float = 3.
             if pending_sizes.get(core) == size:
                 seen.add(core)
                 del pending_sizes[core]
-                analyze_one(core, config, report_dir)
+                try:
+                    analyze_one(core, config, report_dir)
+                except Exception as e:
+                    print(f"  [warning] analysis of {core.name} failed: {e} — "
+                          f"continuing to watch for further cores")
             else:
                 pending_sizes[core] = size
 
