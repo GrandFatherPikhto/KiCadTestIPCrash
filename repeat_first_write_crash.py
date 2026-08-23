@@ -271,6 +271,26 @@ def try_commit_once(busy_retries: int = 5, busy_backoff_s: float = 2.0) -> str:
             return "crash"
 
 
+def resolve_runtime_config(config, args, os_name=None):
+    """Resolve the per-OS runtime fields with priority CLI flag -> per-OS
+    value (windows:/linux:) -> top-level shared fallback.
+
+    project/boards_dir/kicad_exe all resolve the same way; boards_dir has an
+    extra built-in default of "test_boards". os_name defaults to os.name but
+    can be injected ("nt"/"posix") so tests can exercise both platforms from
+    one machine without monkeypatching os."""
+    os_name = os_name or os.name
+    os_key = "windows" if os_name == "nt" else "linux"
+    os_config = config.get(os_key, {})
+
+    return {
+        "project": args.project or os_config.get("project") or config.get("project"),
+        "boards_dir": args.boards_dir or os_config.get("boards_dir") or config.get("boards_dir", "test_boards"),
+        "kicad_exe": args.kicad_exe or os_config.get("kicad_exe"),
+        "flatpak_branch": args.flatpak_branch or os_config.get("flatpak_branch"),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser(description="Run a series of first-write crash attempts to measure the crash rate")
     ap.add_argument("--config", default=DEFAULT_CONFIG_PATH,
@@ -296,22 +316,21 @@ def main():
 
     config = load_config(args.config)
 
-    # Per-OS section key: Windows reads windows:, everything else reads linux:.
-    # project/boards_dir/kicad_exe resolve as CLI flag -> per-OS value ->
-    # top-level shared fallback, so one config file can hold both machines'
-    # paths at once and still work as a flat config on a single machine.
-    os_key = "windows" if os.name == "nt" else "linux"
-    os_config = config.get(os_key, {})
+    # project/boards_dir/kicad_exe/flatpak_branch resolve as CLI flag ->
+    # per-OS value (windows:/linux:) -> top-level shared fallback, so one
+    # config file can hold both machines' paths at once and still work as a
+    # flat config on a single machine.
+    resolved = resolve_runtime_config(config, args)
 
-    project = args.project or os_config.get("project") or config.get("project")
+    project = resolved["project"]
     if not project:
         ap.error(f"--project not given either in CLI or in {args.config}")
     runs = args.runs if args.runs is not None else config.get("runs", 10)
-    boards_dir = args.boards_dir or os_config.get("boards_dir") or config.get("boards_dir", "test_boards")
+    boards_dir = resolved["boards_dir"]
     startup_wait = args.startup_wait if args.startup_wait is not None else config.get("startup_wait", 30.0)
     settle_delay = args.settle_delay if args.settle_delay is not None else config.get("settle_delay", 0.0)
-    kicad_exe = args.kicad_exe or os_config.get("kicad_exe")
-    flatpak_branch = args.flatpak_branch or os_config.get("flatpak_branch")
+    kicad_exe = resolved["kicad_exe"]
+    flatpak_branch = resolved["flatpak_branch"]
 
     # Clean session start: kill whatever kicad is still alive (leftover from a
     # previous run of this script, or left open by hand) and CONFIRM it actually

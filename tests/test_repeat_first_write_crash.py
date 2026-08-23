@@ -19,7 +19,7 @@ import pytest
 def _load_tool_module():
     """Load repeat_first_write_crash.py by file path — it's a standalone
     script (not a package), so it can't be imported by module name."""
-    path = Path(__file__).resolve().parent / "repeat_first_write_crash.py"
+    path = Path(__file__).resolve().parent.parent / "repeat_first_write_crash.py"
     spec = importlib.util.spec_from_file_location("repeat_first_write_crash", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
