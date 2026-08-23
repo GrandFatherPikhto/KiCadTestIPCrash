@@ -7,7 +7,7 @@ kicad-python==0.7.1
 packaging==26.3
 pluggy==1.6.0
 protobuf==5.29.6
-psutils==3.3.16
+psutil==7.2.2
 puremagic==2.2.0
 pyaml==26.7.0
 pycparser==3.0
