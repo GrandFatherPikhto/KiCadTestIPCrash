@@ -48,18 +48,21 @@ not, open the Schematic Editor by hand once and save the project (File ->
 Save Project) — KiCad will then reopen it automatically on every subsequent
 cycle start.
 
-Config (optional): by default reads crash_config.yaml from the repo root —
-shared fields (project, boards_dir, runs, startup_wait, settle_delay) at
-the top level, kicad_exe under a nested windows: key (read only if os.name
-== "nt", mandatory there — no app-id launch on Windows) or under a nested
-linux: key (read only if os.name != "nt", optional — a direct executable,
-e.g. a nightly AppImage/wrapper script not distributed via Flatpak at all;
-takes priority over flatpak_branch when both are set). flatpak_branch also
-lives under linux: (Linux only, ignored if kicad_exe is set) — selects the
-Flatpak branch, e.g. "beta" for org.kicad.KiCad//beta side by side with the
-stable org.kicad.KiCad install; omitted/unset launches plain
-org.kicad.KiCad (stable). Any CLI flag overrides the corresponding config
-field.
+Config (optional): by default reads crash_config.yaml from the repo root.
+runs, startup_wait and settle_delay are shared top-level fields. project,
+boards_dir and kicad_exe may be set either at the top level (shared
+fallback) or per-OS under a nested windows: key (read only if os.name ==
+"nt") / linux: key (read only if os.name != "nt") — the per-OS value wins
+over the top-level fallback, so the same config file can carry both Windows
+and Linux paths side by side without them conflicting across machines.
+kicad_exe is mandatory on Windows (no app-id launch there) and optional on
+Linux — a direct executable (e.g. a nightly AppImage/wrapper script not
+distributed via Flatpak at all), taking priority over flatpak_branch when
+both are set. flatpak_branch also lives under linux: (Linux only, ignored if
+kicad_exe is set) — selects the Flatpak branch, e.g. "beta" for
+org.kicad.KiCad//beta side by side with the stable org.kicad.KiCad install;
+omitted/unset launches plain org.kicad.KiCad (stable). Any CLI flag
+overrides the corresponding config field.
 
 Usage:
   python tools/repeat_first_write_crash.py                      # everything from crash_config.yaml
@@ -293,18 +296,22 @@ def main():
 
     config = load_config(args.config)
 
-    project = args.project or config.get("project")
+    # Per-OS section key: Windows reads windows:, everything else reads linux:.
+    # project/boards_dir/kicad_exe resolve as CLI flag -> per-OS value ->
+    # top-level shared fallback, so one config file can hold both machines'
+    # paths at once and still work as a flat config on a single machine.
+    os_key = "windows" if os.name == "nt" else "linux"
+    os_config = config.get(os_key, {})
+
+    project = args.project or os_config.get("project") or config.get("project")
     if not project:
         ap.error(f"--project not given either in CLI or in {args.config}")
     runs = args.runs if args.runs is not None else config.get("runs", 10)
-    boards_dir = args.boards_dir or config.get("boards_dir", "test_boards")
+    boards_dir = args.boards_dir or os_config.get("boards_dir") or config.get("boards_dir", "test_boards")
     startup_wait = args.startup_wait if args.startup_wait is not None else config.get("startup_wait", 30.0)
     settle_delay = args.settle_delay if args.settle_delay is not None else config.get("settle_delay", 0.0)
-    if os.name == "nt":
-        kicad_exe = args.kicad_exe or config.get("windows", {}).get("kicad_exe")
-    else:
-        kicad_exe = args.kicad_exe or config.get("linux", {}).get("kicad_exe")
-    flatpak_branch = args.flatpak_branch or config.get("linux", {}).get("flatpak_branch")
+    kicad_exe = args.kicad_exe or os_config.get("kicad_exe")
+    flatpak_branch = args.flatpak_branch or os_config.get("flatpak_branch")
 
     # Clean session start: kill whatever kicad is still alive (leftover from a
     # previous run of this script, or left open by hand) and CONFIRM it actually
