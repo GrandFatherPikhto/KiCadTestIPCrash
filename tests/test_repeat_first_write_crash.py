@@ -174,6 +174,21 @@ def test_wait_until_dead_true_when_survivor_dies_at_deadline(monkeypatch, tool):
     assert tool.wait_until_dead(timeout_s=1.0, poll_s=0.5) is True
 
 
+# ------------------------------------------------------------- file logging
+
+
+def test_log_writes_to_file_with_timestamp(monkeypatch, tool, tmp_path):
+    logfile = tmp_path / "crash.log"
+    tool.configure_file_logging(logfile)
+    monkeypatch.setattr(tool.time, "strftime", lambda fmt: "2026-08-23 14:00:00")
+    tool.log("hello")
+    assert "2026-08-23 14:00:00 hello" in logfile.read_text()
+
+
+def test_log_is_noop_without_configured_file(tool):
+    tool.log("hello")  # must not raise and must not write anywhere
+
+
 # ------------------------------------------------- coredump_filter
 
 

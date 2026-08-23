@@ -70,6 +70,9 @@ set) — selects the Flatpak branch, e.g. "beta" for org.kicad.KiCad//beta
 side by side with the stable org.kicad.KiCad install; omitted/unset
 launches plain org.kicad.KiCad (stable). Any CLI flag overrides the
 corresponding config field.
+crash_log_file (per-OS, optional) — mirror this harness's progress output
+here; --log-file on the CLI overrides it. Read from the current OS section,
+like kicad_exe.
 
 Usage:
   python tools/repeat_first_write_crash.py                      # everything from crash_config.yaml
@@ -100,6 +103,36 @@ if hasattr(sys.stderr, "reconfigure"):
 
 FLATPAK_APP_ID = "org.kicad.KiCad"
 DEFAULT_CONFIG_PATH = "crash_config.yaml"
+
+_LOG_FILE: Path | None = None
+
+
+def configure_file_logging(log_file: Path | None):
+    """Mirror every progress message into a log file (in addition to the
+    terminal). Never raises — a logging problem must not crash the harness."""
+    global _LOG_FILE
+    _LOG_FILE = log_file
+    if _LOG_FILE is not None:
+        try:
+            _LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            print(f"  [warning] cannot create log directory for {_LOG_FILE}: {e}")
+            _LOG_FILE = None
+
+
+def log(msg: str = ""):
+    """Print to the terminal and append to the configured log file with a
+    timestamp."""
+    print(msg, flush=True)
+    if _LOG_FILE is not None:
+        try:
+            with _LOG_FILE.open("a", encoding="utf-8") as f:
+                if msg:
+                    f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+                else:
+                    f.write("\n")
+        except OSError:
+            pass  # a logging failure must never break the harness
 
 
 def load_config(path: str) -> dict:
@@ -202,7 +235,7 @@ def _list_kicad_pids():
                 if name.lower() == "kicad":
                     pids.append(p.pid)
     except Exception as e:
-        print(f"[warning] failed to enumerate kicad processes: {e}")
+        log(f"[warning] failed to enumerate kicad processes: {e}")
     return sorted(pids)
 
 
@@ -223,7 +256,7 @@ def wait_until_dead(timeout_s: float = 25.0, poll_s: float = 0.5, context: str =
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        print(f"{label}waiting for kicad.exe PID {pids} to exit, ~{remaining:.0f}s left")
+        log(f"{label}waiting for kicad.exe PID {pids} to exit, ~{remaining:.0f}s left")
         time.sleep(min(poll_s, remaining))
     return not _list_kicad_pids()
 
@@ -315,7 +348,7 @@ def try_commit_once(busy_retries: int = 5, busy_backoff_s: float = 2.0) -> str:
             board = k.get_board()
             fps = list(board.get_footprints())
             if not fps:
-                print("  [warning] the board has no footprints — test is impossible, counting as OK")
+                log("  [warning] the board has no footprints — test is impossible, counting as OK")
                 return "ok"
             fp = fps[0]
             commit = board.begin_commit()
@@ -325,17 +358,17 @@ def try_commit_once(busy_retries: int = 5, busy_backoff_s: float = 2.0) -> str:
         except ApiError as e:
             if e.code == ApiStatusCode.AS_BUSY and attempt < busy_retries:
                 wait = busy_backoff_s * (attempt + 1)
-                print(f"  [busy] KiCad is not ready to accept writes yet, "
-                      f"waiting {wait:.1f}s [{attempt + 1}/{busy_retries}]")
+                log(f"  [busy] KiCad is not ready to accept writes yet, "
+                    f"waiting {wait:.1f}s [{attempt + 1}/{busy_retries}]")
                 time.sleep(wait)
                 continue
             if e.code == ApiStatusCode.AS_BUSY:
-                print(f"  -> busy never cleared within {busy_retries} retries: {e}")
+                log(f"  -> busy never cleared within {busy_retries} retries: {e}")
                 return "busy"
-            print(f"  -> crashed: {type(e).__name__}: {e}")
+            log(f"  -> crashed: {type(e).__name__}: {e}")
             return "crash"
         except Exception as e:
-            print(f"  -> crashed: {type(e).__name__}: {e}")
+            log(f"  -> crashed: {type(e).__name__}: {e}")
             return "crash"
 
 
@@ -380,6 +413,9 @@ def main():
                      help="Flatpak branch of org.kicad.KiCad, e.g. beta (overrides config; "
                           "Linux only, ignored on Windows). Unset -> plain "
                           "org.kicad.KiCad (stable)")
+    ap.add_argument("--log-file", default=None,
+                     help="Mirror progress output into this file (default: none; "
+                          "the per-OS crash_log_file config key sets the same thing)")
     args = ap.parse_args()
 
     config = load_config(args.config)
@@ -400,6 +436,16 @@ def main():
     kicad_exe = resolved["kicad_exe"]
     flatpak_branch = resolved["flatpak_branch"]
 
+    os_key = "windows" if os.name == "nt" else "linux"
+    os_config = config.get(os_key, {})
+    if args.log_file:
+        log_file = Path(args.log_file).expanduser()
+    elif os_config.get("crash_log_file"):
+        log_file = Path(os_config["crash_log_file"]).expanduser()
+    else:
+        log_file = None
+    configure_file_logging(log_file)
+
     if os.name != "nt":
         raise_core_ulimit()
         raise_coredump_filter()
@@ -412,24 +458,25 @@ def main():
     # than launch on top of a zombie.
     kill_kicad()
     if not wait_until_dead(context="session start"):
-        sys.exit("[zombie] kicad.exe is still alive after kill and wait — cannot "
-                 "guarantee a clean session. Terminate the process manually "
-                 "(Task Manager / taskkill /PID <pid> /F) and re-run the script.")
+        log("[zombie] kicad.exe is still alive after kill and wait — cannot "
+            "guarantee a clean session. Terminate the process manually "
+            "(Task Manager / taskkill /PID <pid> /F) and re-run the script.")
+        sys.exit(1)
 
     results = []
     for i in range(1, runs + 1):
-        print(f"=== attempt {i}/{runs} ===")
+        log(f"=== attempt {i}/{runs} ===")
         kill_kicad()
         if not wait_until_dead(context=f"attempt {i}"):
-            print("  -> [zombie] kicad.exe did not exit within the allotted time — "
-                  "skipping the attempt, not launching a new instance on top of the old one")
+            log("  -> [zombie] kicad.exe did not exit within the allotted time — "
+                "skipping the attempt, not launching a new instance on top of the old one")
             results.append("zombie")
             continue
         clean_state(Path(boards_dir))
         launch_kicad(project, kicad_exe, flatpak_branch)
 
         if not wait_for_ipc(startup_wait):
-            print("  -> KiCad did not come up within the allotted time, skipping")
+            log("  -> KiCad did not come up within the allotted time, skipping")
             results.append("timeout")
             continue
 
@@ -438,14 +485,14 @@ def main():
             # Cross-reference against Hunt-Proc's hunter.log / procdump_kicad_<pid>.txt
             # to tell a real #24966 exception apart from a bare ConnectionError timeout
             # on a still-alive, unexceptioned process (see README problem #1).
-            print(f"  [pid] kicad.exe running as PID {pids}")
+            log(f"  [pid] kicad.exe running as PID {pids}")
 
         if settle_delay > 0:
             time.sleep(settle_delay)
 
         outcome = try_commit_once()
         results.append(outcome)
-        print(f"  -> {outcome.upper()}")
+        log(f"  -> {outcome.upper()}")
 
     kill_kicad()
 
@@ -459,14 +506,14 @@ def main():
     timeout = results.count("timeout")
     zombie = results.count("zombie")
     total = ok + crashes
-    print()
-    print("===== SUMMARY =====")
-    print(f"Runs: {total} (did not come up: {timeout}, busy never cleared: {busy}, "
-          f"zombie: {zombie})")
+    log()
+    log("===== SUMMARY =====")
+    log(f"Runs: {total} (did not come up: {timeout}, busy never cleared: {busy}, "
+        f"zombie: {zombie})")
     if total:
-        print(f"Crashes: {crashes} ({crashes / total * 100:.0f}%)")
+        log(f"Crashes: {crashes} ({crashes / total * 100:.0f}%)")
     else:
-        print("Crashes: n/a (no run finished ok/crash)")
+        log("Crashes: n/a (no run finished ok/crash)")
 
 
 if __name__ == "__main__":

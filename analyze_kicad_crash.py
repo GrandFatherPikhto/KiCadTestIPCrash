@@ -47,8 +47,8 @@ repeat_first_write_crash.py reads):
   linux.debug_root    -- default ~/.local/share/kicad-debug
   linux.report_dir    -- where text reports land (default: <coredump_dir>/reports).
                           --report-dir on the CLI overrides this.
-  linux.log_file      -- mirror progress output here (default: none — terminal
-                          only). --log-file on the CLI overrides this.
+  linux.analyze_log_file -- mirror progress output here (default: none —
+                          terminal only). --log-file on the CLI overrides this.
 
 Usage:
   python analyze_kicad_crash.py                        # watch mode
@@ -454,7 +454,7 @@ def main():
                      help="Where to write text reports (default: alongside the coredump dir)")
     ap.add_argument("--log-file", default=None,
                      help="Mirror progress output into this file (default: none; "
-                          "the linux.log_file config key sets the same thing)")
+                          "the linux.analyze_log_file config key sets the same thing)")
     args = ap.parse_args()
 
     config = load_config(args.config)
@@ -469,8 +469,8 @@ def main():
 
     if args.log_file:
         log_file = Path(args.log_file).expanduser()
-    elif linux_cfg.get("log_file"):
-        log_file = Path(linux_cfg["log_file"]).expanduser()
+    elif linux_cfg.get("analyze_log_file"):
+        log_file = Path(linux_cfg["analyze_log_file"]).expanduser()
     else:
         log_file = None
     configure_file_logging(log_file)
