@@ -172,3 +172,44 @@ def test_wait_until_dead_true_when_survivor_dies_at_deadline(monkeypatch, tool):
     monkeypatch.setattr(tool.time, "monotonic", fake_monotonic)
 
     assert tool.wait_until_dead(timeout_s=1.0, poll_s=0.5) is True
+
+
+# ------------------------------------------------- coredump_filter
+
+
+def test_coredump_filter_helper_enables_bit_2(tool):
+    # Kernel default 0x33 + bit 2 (private-file-backed) = 0x37.
+    assert tool._coredump_filter_with_file_backed(0x33) == 0x37
+
+
+def test_coredump_filter_helper_idempotent(tool):
+    assert tool._coredump_filter_with_file_backed(0x37) == 0x37
+    assert tool._coredump_filter_with_file_backed(0x3f) == 0x3f
+
+
+def test_coredump_filter_helper_preserves_other_bits(tool):
+    # 0x3b already has bits 0,1,3,4,5; adding bit 2 must yield 0x3f exactly.
+    assert tool._coredump_filter_with_file_backed(0x3b) == 0x3f
+
+
+def test_raise_coredump_filter_writes_hex_with_0x_prefix(monkeypatch, tool):
+    calls = {}
+
+    class FakePath:
+        def __init__(self, p):
+            self.p = p
+            calls["path"] = p
+
+        def read_text(self):
+            return "00000033"
+
+        def write_text(self, data):
+            calls["written"] = data
+
+    monkeypatch.setattr(tool, "Path", FakePath)
+    tool.raise_coredump_filter()
+
+    assert calls["path"] == "/proc/self/coredump_filter"
+    # Must be "0x37", not "00000037": the proc handler parses a leading "0"
+    # as octal, turning "00000037" into 0x1f instead of the intended 0x37.
+    assert calls["written"] == "0x37\n"

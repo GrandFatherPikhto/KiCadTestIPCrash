@@ -127,6 +127,33 @@ def raise_core_ulimit():
         resource.setrlimit(resource.RLIMIT_CORE, (hard, hard))
 
 
+def _coredump_filter_with_file_backed(current: int) -> int:
+    """Return a coredump_filter value with private-file-backed mappings
+    (bit 2, +0x4) enabled."""
+    return current | 0x4
+
+
+def raise_coredump_filter():
+    """Linux only: enable private-file-backed mappings (bit 2, +0x4) in this
+    process's own coredump_filter before any KiCad child is spawned — a
+    crashed child inherits it across fork/exec exactly like RLIMIT_CORE (see
+    raise_core_ulimit()). The kernel default (0x33) omits those pages, which
+    hold the dynamic linker's r_debug/link_map state; without them gdb cannot
+    resolve ANY shared library from the resulting core — `info sharedlibrary`
+    reports "No shared libraries loaded at this time" even with build-id debug
+    symbols correctly installed (confirmed 2026-08-23 on a real #24966 core).
+
+    The value is written with an explicit "0x" prefix: the /proc handler
+    parses the string with base 0, so a bare leading zero ("00000037") would
+    be read as OCTAL (0o37 = 0x1f, silently dropping the hugetlb bit) and
+    "0000003f" would even be rejected with EINVAL — both confirmed live
+    2026-08-23. Must run before subprocess.Popen(kicad_exe, ...), same as
+    raise_core_ulimit()."""
+    path = Path("/proc/self/coredump_filter")
+    current = int(path.read_text().strip(), 16)
+    path.write_text(f"0x{_coredump_filter_with_file_backed(current):x}\n")
+
+
 def kill_kicad():
     if os.name == "nt":
         # /IM matches the exact image name kicad.exe, /F forces termination.
@@ -375,6 +402,7 @@ def main():
 
     if os.name != "nt":
         raise_core_ulimit()
+        raise_coredump_filter()
 
     # Clean session start: kill whatever kicad is still alive (leftover from a
     # previous run of this script, or left open by hand) and CONFIRM it actually

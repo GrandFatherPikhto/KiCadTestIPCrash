@@ -201,6 +201,23 @@ effect: a differently-named build such as `kicad-nightly` is also no longer
 tracked — `pkill -x kicad` can't kill it either, so it needs an explicit
 `--kicad-exe` plus a matching kill.)
 
+### 10. gdb can't resolve any shared library — `coredump_filter` omits file-backed mappings
+
+The kernel's default `coredump_filter` (`0x33`, see
+`/proc/self/coredump_filter`) does **not** include private file-backed
+mappings (bit 2). Those pages hold the dynamic linker's `r_debug`/`link_map`
+state — exactly what gdb reads to learn which shared libraries were loaded. A
+core written under the default filter is technically valid (it still carries
+the `NT_FILE` note) but `gdb -ex "info sharedlibrary"` reports
+`No shared libraries loaded at this time`, and every `bt full` frame resolves
+to `?? ()` even with build-id debug symbols installed and matched. Fixed by
+`repeat_first_write_crash.py`'s `raise_coredump_filter()` (bit 2, `+0x4`), set
+once before the first KiCad launch — inherited across fork/exec exactly like
+`RLIMIT_CORE`. The proc handler parses the value with base 0, so it must be
+written with an explicit `0x` prefix (`0x37`, not `00000037` — the latter is
+read as octal `0o37` = `0x1f`). Cores written before the fix cannot be
+retroactively symbolized.
+
 ---
 
 ## How to catch and analyze a dump
