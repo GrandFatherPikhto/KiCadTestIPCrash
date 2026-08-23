@@ -35,9 +35,6 @@ share/python-wheels/
 
 # Логи и отчеты об ошибках
 # *.log
-pip-log.txt
-pip-delete-this-directory.txt
-kicadspoke.txt
 
 # Настройки сред разработки (IDE)
 .idea/
@@ -93,11 +90,6 @@ test-boards/
 test_boards/
 boards/**
 profiles/**
-
-*.txt
-kicad-spoke.txt
-kicad_spoke.txt
-kicadstamp.txt
 
 zip_project.yaml
 
