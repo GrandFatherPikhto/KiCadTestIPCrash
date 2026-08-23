@@ -68,6 +68,8 @@ KiCadStamp, один инструмент — отдельный репозит�
 | `diagnose_first_write_crash.py` | KiCadStamp, `kicadstamp/diagnostics/` (трогать нельзя) | Пошаговая лесенка для *одного* прогона — точно показывает, на каком шаге connect→read→write умирает |
 | `clean_kicad_crash_state.py` | KiCadStamp, `tools/` | Чистит зависшие Flatpak IPC-сокеты/локи и `.lck`-файлы проекта после краша (только Linux/Flatpak; на Windows безопасный no-op) |
 | **Hunt-Proc** (`hunt-proc.ps1`) | отдельный репозиторий, `D:\Projects\PowerShell\Hunt-Proc\` — [GrandFatherPikhto/HuntProc](https://github.com/GrandFatherPikhto/HuntProc) | Фоновый демон под Windows: цепляет ProcDump к каждому `kicad.exe`, автоматически разбирает дампы через `cdb`, печатает вердикт |
+| `install_kicad_debug_symbols.py` | **здесь** | Разовая (на версию KiCad) настройка: распаковывает скачанный `*-dbgsym.tar.zst` в дерево символов по build-id, которое gdb находит сам |
+| `analyze_kicad_crash.py` | **здесь** | Аналог Hunt-Proc для Linux: следит за новыми core-дампами (или разбирает один по запросу), гоняет `gdb`, пишет текстовый вердикт + полный бэктрейс |
 
 **Известный пробел:** `clean_state()` в `repeat_first_write_crash.py`
 вызывает `tools/clean_kicad_crash_state.py` по пути, захардкоженному
@@ -225,6 +227,21 @@ Windows.
    ```
    Нативная установка (apt): `gdb /usr/bin/kicad <corefile>` напрямую,
    символы через `apt install kicad-dbgsym` или обычный debuginfod.
+3. **Сборка AppImage (как в этом репо) — автоматически, текстовые отчёты:**
+   `analyze_kicad_crash.py` — аналог Hunt-Proc для этого случая: следит за
+   новыми core-дампами и сам пишет текстовый отчёт (`bt full`) на каждый
+   краш (или разбирает один файл по запросу через `--core`). Разовая
+   настройка (смена `core_pattern`, нужен root; установка символов через
+   `install_kicad_debug_symbols.py`) расписана по шагам в
+   `techdocs/me/gdb_linux_crash_howto.md` (внутренние заметки, не
+   коммитятся). Подтверждено 22.08.2026: резолвится прямо в
+   `API_HANDLER_EDITOR::checkForBusy() at api_handler_editor.cpp:205` — тот
+   самый bucket #24966, на настоящем 5/5 репро. AppImage монтируется по
+   новому случайному пути каждый запуск, поэтому скрипт монтирует
+   одноразовую копию заново и использует `set substitute-path` в gdb, чтобы
+   связать старый (записанный в core) и новый (живой) пути монтирования —
+   сами символы отладки матчатся по build-id, а не по пути, так что на них
+   перемонтирование не влияет.
 
 ---
 

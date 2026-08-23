@@ -68,6 +68,8 @@ in KiCadStamp, one is a fully separate repo:
 | `diagnose_first_write_crash.py` | KiCadStamp, `kicadstamp/diagnostics/` (off-limits to edit) | Step-by-step ladder for a *single* run — pinpoints exactly which step in connect→read→write dies |
 | `clean_kicad_crash_state.py` | KiCadStamp, `tools/` | Cleans stale Flatpak IPC sockets/locks and project `.lck` files after a crash (Linux/Flatpak only; safe no-op on Windows) |
 | **Hunt-Proc** (`hunt-proc.ps1`) | separate repo, `D:\Projects\PowerShell\Hunt-Proc\` — [GrandFatherPikhto/HuntProc](https://github.com/GrandFatherPikhto/HuntProc) | Windows background daemon: attaches ProcDump to every `kicad.exe`, auto-analyzes dumps with `cdb`, prints a verdict |
+| `install_kicad_debug_symbols.py` | **here** | One-time (per KiCad version) setup: unpacks a downloaded `*-dbgsym.tar.zst` into a build-id-keyed symbol tree gdb finds automatically |
+| `analyze_kicad_crash.py` | **here** | Linux's Hunt-Proc equivalent: watches for new core dumps (or analyzes one on demand), runs `gdb`, writes a text verdict + full backtrace report |
 
 **Known gap:** `repeat_first_write_crash.py`'s `clean_state()` calls
 `tools/clean_kicad_crash_state.py` via a path hardcoded relative to
@@ -216,6 +218,20 @@ requirement the way Hunt-Proc is on Windows.
    ```
    Native (apt) install: `gdb /usr/bin/kicad <corefile>` directly, symbols
    via `apt install kicad-dbgsym` or plain debuginfod.
+3. **AppImage build (this repo's setup) — automated, text reports:**
+   `analyze_kicad_crash.py` is the Hunt-Proc equivalent for this case — it
+   watches for new core dumps and writes a `bt full` text report per crash
+   automatically (or analyzes one file on demand via `--core`). One-time
+   setup (root-only `core_pattern` change, debug symbol install via
+   `install_kicad_debug_symbols.py`) is documented step by step in
+   `techdocs/me/gdb_linux_crash_howto.md` (internal notes, not committed).
+   Confirmed 2026-08-23: resolves straight to
+   `API_HANDLER_EDITOR::checkForBusy() at api_handler_editor.cpp:205` — the
+   #24966 bucket, from a real 5/5 repro. An AppImage remounts at a fresh
+   random path every run, so the script re-mounts a throwaway copy and uses
+   gdb's `set substitute-path` to bridge the old (recorded-in-the-core) and
+   new (live) mount paths — debug symbols themselves are matched by
+   build-id, not by path, so that part is unaffected by the remount.
 
 ---
 

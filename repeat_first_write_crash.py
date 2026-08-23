@@ -10,7 +10,13 @@ crash) proves nothing statistically — neither for the bug itself nor for
 testing hypothetical workarounds. Needs a series of identical attempts and
 a crash rate, not a single anecdote.
 
-Cross-platform (Windows/Linux). Per-iteration cycle:
+Cross-platform (Windows/Linux). On Linux, raise_core_ulimit() lifts this
+process's own core-dump size cap once at startup, so a crashed KiCad child
+is actually allowed to write a core file — the system-wide part (where the
+kernel puts it, kernel.core_pattern) is a separate one-time root-only setup,
+see techdocs/me/gdb_linux_crash_howto.md.
+
+Per-iteration cycle:
   1. Kill KiCad if running — taskkill /IM kicad.exe /F on Windows, pkill -x
      kicad on Linux — then WAIT for the process(es) to actually disappear
      (tasklist on Windows, psutil elsewhere), not just fire the kill and
@@ -102,6 +108,23 @@ def load_config(path: str) -> dict:
         return {}
     with p.open(encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
+
+
+def raise_core_ulimit():
+    """Linux only: lift this process's own RLIMIT_CORE (the "may I write a
+    core file at all" cap) up to its hard limit, so a crashed KiCad child
+    (which inherits rlimits from us at fork/Popen time) is actually allowed
+    to dump. A soft limit of 0 (core writing disabled) is a common distro
+    default — confirmed on this machine 2026-08-23 (soft 0, hard unlimited).
+    This only removes the per-process size cap; it does NOT control where
+    the file goes or whether the kernel writes it at all — that's
+    kernel.core_pattern, a system-wide (not per-process) setting that
+    requires root and is deliberately NOT touched here (see
+    techdocs/me/gdb_linux_crash_howto.md for the one-time sudo setup)."""
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_CORE)
+    if soft != hard:
+        resource.setrlimit(resource.RLIMIT_CORE, (hard, hard))
 
 
 def kill_kicad():
@@ -332,6 +355,9 @@ def main():
     settle_delay = args.settle_delay if args.settle_delay is not None else config.get("settle_delay", 0.0)
     kicad_exe = resolved["kicad_exe"]
     flatpak_branch = resolved["flatpak_branch"]
+
+    if os.name != "nt":
+        raise_core_ulimit()
 
     # Clean session start: kill whatever kicad is still alive (leftover from a
     # previous run of this script, or left open by hand) and CONFIRM it actually
