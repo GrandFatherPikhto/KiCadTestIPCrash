@@ -50,19 +50,20 @@ cycle start.
 
 Config (optional): by default reads crash_config.yaml from the repo root.
 runs, startup_wait and settle_delay are shared top-level fields. project,
-boards_dir and kicad_exe may be set either at the top level (shared
-fallback) or per-OS under a nested windows: key (read only if os.name ==
-"nt") / linux: key (read only if os.name != "nt") — the per-OS value wins
-over the top-level fallback, so the same config file can carry both Windows
-and Linux paths side by side without them conflicting across machines.
-kicad_exe is mandatory on Windows (no app-id launch there) and optional on
-Linux — a direct executable (e.g. a nightly AppImage/wrapper script not
-distributed via Flatpak at all), taking priority over flatpak_branch when
-both are set. flatpak_branch also lives under linux: (Linux only, ignored if
-kicad_exe is set) — selects the Flatpak branch, e.g. "beta" for
-org.kicad.KiCad//beta side by side with the stable org.kicad.KiCad install;
-omitted/unset launches plain org.kicad.KiCad (stable). Any CLI flag
-overrides the corresponding config field.
+boards_dir and kicad_exe live per-OS under a nested windows: key (read only
+if os.name == "nt") or linux: key (read only if os.name != "nt"), so the
+same config file carries both Windows and Linux paths side by side without
+them conflicting across machines. (A top-level project/boards_dir is still
+accepted as a fallback for a single-machine flat config, but the shipped
+crash_config.yaml keeps them strictly per-OS.) kicad_exe is mandatory on
+Windows (no app-id launch there) and optional on Linux — a direct
+executable (e.g. a nightly AppImage/wrapper script not distributed via
+Flatpak at all), taking priority over flatpak_branch when both are set.
+flatpak_branch also lives under linux: (Linux only, ignored if kicad_exe is
+set) — selects the Flatpak branch, e.g. "beta" for org.kicad.KiCad//beta
+side by side with the stable org.kicad.KiCad install; omitted/unset
+launches plain org.kicad.KiCad (stable). Any CLI flag overrides the
+corresponding config field.
 
 Usage:
   python tools/repeat_first_write_crash.py                      # everything from crash_config.yaml
