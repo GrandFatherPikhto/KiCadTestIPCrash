@@ -27,6 +27,7 @@ linux:
 #  flatpak_branch: beta
   project: "/home/yevstigneyevda/Projects/KiCad/Tests/Power/Power.kicad_pro"
   boards_dir: "/home/yevstigneyevda/Projects/KiCad/Tests/Power/"
+  log_file: "/home/yevstigneyevda/Projects/Python/KiCadTestIPCrash/crash.log"
 
   # Read by analyze_kicad_crash.py only (repeat_first_write_crash.py ignores
   # these two). debug_symbols is the version label produced by
@@ -39,4 +40,4 @@ linux:
 #  debug_root: "/home/yevstigneyevda/.local/share/kicad-debug"
 #  coredump_dir: "/home/yevstigneyevda/coredumps"
 #  report_dir: "/home/yevstigneyevda/coredumps/reports"  # default: <coredump_dir>/reports
-#  log_file: "/home/yevstigneyevda/coredumps/analyze_kicad_crash.log"  # mirror progress output here
+  log_file: "/home/yevstigneyevda/coredumps/analyze_kicad_crash.log"  # mirror progress output here
