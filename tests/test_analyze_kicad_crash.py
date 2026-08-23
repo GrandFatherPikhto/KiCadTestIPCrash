@@ -1,0 +1,93 @@
+"""Tests for analyze_kicad_crash.py's static-pie symbol-resolution helpers.
+
+The gdb invocations themselves can't run in CI, but the text parsing and the
+frame-address -> file -> base resolution are pure and fully testable:
+parse_mappings(), parse_unresolved_addresses(), resolve_frame_files() and
+translate_path().
+"""
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+
+def _load_tool_module():
+    path = Path(__file__).resolve().parent.parent / "analyze_kicad_crash.py"
+    spec = importlib.util.spec_from_file_location("analyze_kicad_crash", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture()
+def tool():
+    return _load_tool_module()
+
+
+MAPPINGS_TEXT = """\
+      0x7c028be00000     0x7c028c0f0000   0x2f0000        0x0 /tmp/.mount_OLD/shared/bin/_eeschema.kiface
+      0x7c028c0f0000     0x7c028d950000  0x1860000   0x2f0000 /tmp/.mount_OLD/shared/bin/_eeschema.kiface
+      0x7c0310c00000     0x7c0310cf2000    0xf2000        0x0 /tmp/.mount_OLD/shared/bin/kicad
+      0x7ffd00000000     0x7ffd00022000    0x22000        0x0 [stack]
+"""
+
+
+def test_parse_mappings_extracts_file_backed_ranges(tool):
+    mappings = tool.parse_mappings(MAPPINGS_TEXT)
+    assert mappings == [
+        (0x7C028BE00000, 0x7C028C0F0000, "/tmp/.mount_OLD/shared/bin/_eeschema.kiface"),
+        (0x7C028C0F0000, 0x7C028D950000, "/tmp/.mount_OLD/shared/bin/_eeschema.kiface"),
+        (0x7C0310C00000, 0x7C0310CF2000, "/tmp/.mount_OLD/shared/bin/kicad"),
+    ]
+
+
+def test_parse_unresolved_addresses(tool):
+    text = (
+        "Program terminated with signal SIGSEGV, Segmentation fault.\n"
+        "#0  0x00007c028d70092d in ?? ()\n"
+        "#1  API_HANDLER_EDITOR::checkForBusy (...) at api_handler_editor.cpp:207\n"
+        "#2  0x00007c030edc4ab9 in ?? ()\n"
+    )
+    assert tool.parse_unresolved_addresses(text) == [0x7C028D70092D, 0x7C030EDC4AB9]
+
+
+def test_resolve_frame_files_maps_address_to_file_and_base(tool):
+    mappings = tool.parse_mappings(MAPPINGS_TEXT)
+    # Crash address inside _eeschema.kiface's second segment; base is the
+    # lowest start address of that file's segments.
+    files = tool.resolve_frame_files([0x7C028D70092D], mappings)
+    assert files == {"/tmp/.mount_OLD/shared/bin/_eeschema.kiface": 0x7C028BE00000}
+
+
+def test_resolve_frame_files_skips_zero_and_unknown_addresses(tool):
+    mappings = tool.parse_mappings(MAPPINGS_TEXT)
+    assert tool.resolve_frame_files([0, 0xDEADBEEF], mappings) == {}
+
+
+def test_translate_path_rewrites_only_old_mount_prefix(tool):
+    assert (
+        tool.translate_path("/tmp/.mount_OLD/shared/bin/kicad",
+                            "/tmp/.mount_OLD", "/tmp/.mount_NEW")
+        == "/tmp/.mount_NEW/shared/bin/kicad"
+    )
+    # Paths outside the old mount prefix stay untouched.
+    assert (
+        tool.translate_path("/usr/lib/libc.so.6", "/tmp/.mount_OLD", "/tmp/.mount_NEW")
+        == "/usr/lib/libc.so.6"
+    )
+
+
+def test_extract_verdict_prefers_symbolized_frame0(tool):
+    text = (
+        "Program terminated with signal SIGSEGV, Segmentation fault.\n"
+        "#0  0x00007c028d70092d in ?? ()\n"          # core-load summary, raw
+        "[Current thread is 1 (LWP 55178)]\n"
+        "add symbol table from file \".../_eeschema.kiface\" ...\n"
+        "#0  0x00007c028d70092d in API_HANDLER_EDITOR::checkForBusy "
+        "(this=0x5555708e9e90) at /src/kicad/common/api/api_handler_editor.cpp:207\n"
+        "#1  ...\n"
+    )
+    verdict = tool.extract_verdict(text)
+    assert "Program terminated with signal SIGSEGV, Segmentation fault." in verdict
+    assert "API_HANDLER_EDITOR::checkForBusy" in verdict
+    assert "?? ()" not in verdict

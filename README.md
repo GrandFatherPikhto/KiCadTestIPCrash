@@ -260,12 +260,16 @@ retroactively symbolized.
    `install_kicad_debug_symbols.py`) is documented step by step in
    `techdocs/me/gdb_linux_crash_howto.md` (internal notes, not committed).
    Confirmed 2026-08-23: resolves straight to
-   `API_HANDLER_EDITOR::checkForBusy() at api_handler_editor.cpp:205` — the
-   #24966 bucket, from a real 5/5 repro. An AppImage remounts at a fresh
-   random path every run, so the script re-mounts a throwaway copy and uses
-   gdb's `set substitute-path` to bridge the old (recorded-in-the-core) and
-   new (live) mount paths — debug symbols themselves are matched by
-   build-id, not by path, so that part is unaffected by the remount.
+   `API_HANDLER_EDITOR::checkForBusy() at api_handler_editor.cpp:207` — the
+   #24966 bucket, from a real 5/5 repro. The AppImage remounts at a path
+   that's gone by analysis time, so the script re-mounts a throwaway copy and
+   uses gdb's `set substitute-path` to bridge the old (recorded-in-the-core)
+   and new (live) mount paths. This build is a static-pie/sharun binary (no
+   PT_INTERP), so gdb can't enumerate its libraries via the usual SVR4
+   r_debug mechanism — the script instead reads `info proc mappings` (the
+   core's NT_FILE note), finds which module each frame address falls into,
+   and hand-loads it via `add-symbol-file <file> -o <base>` before `bt full`.
+   Debug symbols themselves are matched by build-id, not by path.
 
 ---
 

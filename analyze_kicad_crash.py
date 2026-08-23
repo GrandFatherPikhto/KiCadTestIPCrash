@@ -11,14 +11,18 @@ Two things Windows doesn't need that Linux does, both handled here:
    install_kicad_debug_symbols.py) rather than a symbol server — kicad's
    AppImage binaries are stripped, and the matching *-dbgsym.tar.zst has to
    be fetched and installed by hand first.
-2. The AppImage mounts itself at a fresh random path
-   (/tmp/.mount_XXXXXXXX) every run, and that mount is gone by the time
-   anyone gets around to analyzing the crash. gdb needs a *live* path to
-   read the crashed binary's code from, so this script re-mounts a fresh
-   copy of the exact same AppImage file and tells gdb to transparently
-   substitute the old (recorded-in-the-core, now-gone) mount path for the
-   new (live) one via `set substitute-path`. Debug symbols themselves don't
-   need this — they're matched by build-id, not by path.
+2. The AppImage mounts itself at a path that is gone by the time anyone
+   gets around to analyzing the crash. gdb needs a *live* path to read the
+   crashed binary's code from, so this script re-mounts a fresh copy of the
+   exact same AppImage file and tells gdb to transparently substitute the
+   old (recorded-in-the-core, now-gone) mount path for the new (live) one
+   via `set substitute-path`. Debug symbols themselves don't need this —
+   they're matched by build-id, not by path.
+3. The testing AppImage is a static-pie/sharun build (no PT_INTERP), so gdb
+   has no r_debug/link_map to read and cannot enumerate shared libraries on
+   its own. This script therefore resolves frame addresses against
+   `info proc mappings` (the core's NT_FILE note) and hand-loads each module
+   via `add-symbol-file <file> -o <base>`.
 
 Prerequisite one-time setup (root + a downloaded symbol archive) is NOT
 done here on purpose — see techdocs/me/gdb_linux_crash_howto.md.
@@ -116,25 +120,150 @@ def unmount_appimage(mount_path: str, proc: subprocess.Popen):
     proc.wait(timeout=10)
 
 
-def run_gdb(core: Path, debug_dir: Path | None, substitute: tuple[str, str] | None) -> str:
+def _gdb_base_cmd(debug_dir: Path | None, substitute: tuple[str, str] | None) -> list[str]:
     cmd = ["gdb", "-batch", "-iex", "set pagination off"]
     if debug_dir:
         cmd += ["-iex", f"set debug-file-directory {debug_dir}:/usr/lib/debug"]
     if substitute:
         old, new = substitute
         cmd += ["-iex", f"set substitute-path {old} {new}"]
+    return cmd
+
+
+def run_gdb(core: Path, debug_dir: Path | None, substitute: tuple[str, str] | None) -> str:
+    """One-pass backtrace for a normally linked binary, where gdb's SVR4
+    solib machinery can resolve shared libraries on its own."""
+    cmd = _gdb_base_cmd(debug_dir, substitute)
     cmd += ["-ex", f"core-file {core}", "-ex", "bt full"]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     return result.stdout + result.stderr
 
 
+def run_gdb_pass1(core: Path, debug_dir: Path | None, substitute: tuple[str, str] | None) -> str:
+    """Pass 1 of the static-pie flow: raw `info proc mappings` + raw `bt`
+    (no symbols yet), from which we learn the loaded files and the frame
+    addresses to resolve."""
+    cmd = _gdb_base_cmd(debug_dir, substitute)
+    cmd += ["-ex", f"core-file {core}", "-ex", "info proc mappings", "-ex", "bt"]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    return result.stdout + result.stderr
+
+
+def run_gdb_symbolized(core: Path, debug_dir: Path | None, substitute: tuple[str, str] | None,
+                       symbol_files: dict[str, int]) -> str:
+    """Reload the core, hand-load symbols for each resolved module via
+    `add-symbol-file <file> -o <base>`, then print `bt full`."""
+    cmd = _gdb_base_cmd(debug_dir, substitute)
+    cmd += ["-ex", f"core-file {core}"]
+    for path, base in symbol_files.items():
+        cmd += ["-ex", f"add-symbol-file {path} -o 0x{base:x}"]
+    cmd += ["-ex", "bt full"]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    return result.stdout + result.stderr
+
+
+def parse_mappings(gdb_output: str) -> list[tuple[int, int, str]]:
+    """Parse `info proc mappings` into (start, end, file) triples. Columns:
+    start-addr, end-addr, size, offset, objfile."""
+    mappings = []
+    for line in gdb_output.splitlines():
+        tokens = line.split()
+        if len(tokens) < 5 or not tokens[0].startswith("0x") or not tokens[1].startswith("0x"):
+            continue
+        try:
+            start = int(tokens[0], 16)
+            end = int(tokens[1], 16)
+        except ValueError:
+            continue
+        path = " ".join(tokens[4:]).strip()
+        if start < end and path and not path.startswith("["):
+            mappings.append((start, end, path))
+    return mappings
+
+
+def parse_unresolved_addresses(gdb_output: str) -> list[int]:
+    """Extract addresses of frames gdb could not symbolize
+    (`#N  0x... in ?? ()`) from a backtrace."""
+    return [int(m.group(1), 16)
+            for m in re.finditer(r"^#\d+\s+(0x[0-9a-fA-F]+)\s+in\s+\?\?",
+                                 gdb_output, re.MULTILINE)]
+
+
+def resolve_frame_files(addresses: list[int],
+                        mappings: list[tuple[int, int, str]]) -> dict[str, int]:
+    """Map each file that contains at least one frame address to its load
+    base — the lowest start address among that file's mappings."""
+    by_path: dict[str, list[tuple[int, int]]] = {}
+    for start, end, path in mappings:
+        by_path.setdefault(path, []).append((start, end))
+
+    hits: dict[str, None] = {}
+    for addr in addresses:
+        if addr == 0:
+            continue
+        for path, segments in by_path.items():
+            if any(start <= addr < end for start, end in segments):
+                hits[path] = None
+                break
+
+    return {path: min(start for start, _ in by_path[path]) for path in hits}
+
+
+def translate_path(path: str, old_prefix: str, new_prefix: str) -> str:
+    """Rewrite a path recorded in the core under the now-gone old mount
+    prefix to the freshly mounted AppImage path."""
+    if path.startswith(old_prefix):
+        return new_prefix + path[len(old_prefix):]
+    return path
+
+
+def analyze_core(core: Path, debug_dir: Path | None, substitute: tuple[str, str] | None,
+                 max_symbol_passes: int = 2) -> tuple[str, dict[str, int]]:
+    """Produce a symbolized gdb backtrace. For a normally linked binary this
+    is a single pass. For the AppImage's static-pie/sharun build gdb's SVR4
+    solib mechanism has no r_debug/link_map to read, so we resolve frame
+    addresses against `info proc mappings` ourselves and hand-load each
+    module via `add-symbol-file <file> -o <base>` — repeating once so that
+    modules revealed only after the first symbols are loaded get their own
+    add-symbol-file too."""
+    if substitute is None:
+        return run_gdb(core, debug_dir, None), {}
+
+    old_prefix, new_prefix = substitute
+    raw = run_gdb_pass1(core, debug_dir, substitute)
+    mappings = parse_mappings(raw)
+    addresses = parse_unresolved_addresses(raw)
+    symbol_files: dict[str, int] = {}
+    output = raw
+    for _ in range(max_symbol_passes):
+        files = resolve_frame_files(addresses, mappings)
+        new_files: dict[str, int] = {}
+        for path, base in files.items():
+            live = translate_path(path, old_prefix, new_prefix)
+            if live not in symbol_files and Path(live).exists():
+                new_files[live] = base
+        if not new_files:
+            break
+        symbol_files.update(new_files)
+        output = run_gdb_symbolized(core, debug_dir, substitute, symbol_files)
+        addresses = parse_unresolved_addresses(output)
+    return output, symbol_files
+
+
 def extract_verdict(gdb_output: str) -> str:
     """Pulls the signal line ("Program terminated with signal SIGSEGV...")
-    and the first #0 frame out of gdb's output — the same kind of one-line
-    summary Hunt-Proc prints (FAILURE_BUCKET_ID + top frame), just derived
-    from `bt full` instead of `!analyze -v`."""
-    signal_line = next((l for l in gdb_output.splitlines() if l.startswith("Program terminated")), "")
-    frame0 = next((l for l in gdb_output.splitlines() if l.strip().startswith("#0")), "")
+    and the #0 frame out of gdb's output — the same kind of one-line summary
+    Hunt-Proc prints (FAILURE_BUCKET_ID + top frame), just derived from
+    `bt full` instead of `!analyze -v`.
+
+    The first "#0" line gdb prints is the raw core-load summary ("#0  0x...
+    in ?? ()"), which appears BEFORE add-symbol-file runs; the symbolized #0
+    frame comes later in the actual backtrace. Prefer the symbolized one."""
+    lines = gdb_output.splitlines()
+    signal_line = next((l for l in lines if l.startswith("Program terminated")), "")
+    frame0 = next((l for l in lines if l.strip().startswith("#0") and "?? ()" not in l), "")
+    if not frame0:
+        frame0 = next((l for l in lines if l.strip().startswith("#0")), "")
     return f"{signal_line}\n{frame0}".strip() or "(could not extract a verdict — see full backtrace below)"
 
 
@@ -167,13 +296,16 @@ def analyze_one(core: Path, config: dict, report_dir: Path):
                   "core — code/frames from it may show as ?? in the backtrace")
 
     try:
-        gdb_output = run_gdb(core, debug_dir, substitute)
+        gdb_output, symbol_files = analyze_core(core, debug_dir, substitute)
     finally:
         if mount_proc:
             unmount_appimage(mount_path, mount_proc)
 
     verdict = extract_verdict(gdb_output)
     print(f"  -> {verdict}")
+    if symbol_files:
+        names = ", ".join(Path(p).name for p in symbol_files)
+        print(f"  [symbols] add-symbol-file for {len(symbol_files)} module(s): {names}")
 
     report_dir.mkdir(parents=True, exist_ok=True)
     report_path = report_dir / f"{core.stem}.txt"
@@ -182,6 +314,8 @@ def analyze_one(core: Path, config: dict, report_dir: Path):
         f"kicad_exe: {kicad_exe}\n"
         f"debug symbols: {debug_dir or '(none)'}\n"
         f"mount substitute: {substitute or '(none)'}\n"
+        f"symbol files (add-symbol-file): "
+        f"{', '.join(f'{Path(p).name}@0x{b:x}' for p, b in symbol_files.items()) or '(none)'}\n"
         f"\nVERDICT:\n{verdict}\n"
         f"\nFULL BACKTRACE:\n{gdb_output}\n",
         encoding="utf-8",
